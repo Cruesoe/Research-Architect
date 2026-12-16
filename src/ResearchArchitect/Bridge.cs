@@ -241,12 +241,15 @@ sealed class Bridge {
       }
       updateReady = asset;
       Log.Write($"Update {asset.Version} ready");
-      return new JsonObject { ["version"] = asset.Version.ToString().Split('.')[0], ["notes"] = asset.NotesMarkdown ?? "" };
+      return new JsonObject { ["version"] = Short(asset.Version.ToString()), ["notes"] = asset.NotesMarkdown ?? "" };
     } catch (Exception e) {
       Log.Write("Update check failed: " + e.Message);
       return null;
     }
   }
+
+  // YYMMDD.0.0 shows as YYMMDD, a later release the same day (YYMMDD.N.0) as YYMMDD.N
+  static string Short(string v) => v.EndsWith(".0.0") ? v[..^4] : v.EndsWith(".0") ? v[..^2] : v;
 
   static readonly (string Id, string Name)[] Dlc = { ("ludeon.rimworld.royalty", "Royalty"), ("ludeon.rimworld.ideology", "Ideology"), ("ludeon.rimworld.biotech", "Biotech"), ("ludeon.rimworld.anomaly", "Anomaly"), ("ludeon.rimworld.odyssey", "Odyssey") };
 
