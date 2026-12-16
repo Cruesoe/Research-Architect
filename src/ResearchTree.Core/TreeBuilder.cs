@@ -230,7 +230,7 @@ public static class TreeBuilder {
       if (x == null || y == null) return x == null && y == null;
       return x.Count == y.Count && x.OfType<XmlAttribute>().All(at => y.GetNamedItem(at.Name)?.Value == at.Value);
     }
-    // projects an unhandled operation may change: research defs its xpaths reach, and the projects named in research fields it reaches
+    // projects an unhandled operation may change: research defs its xpaths reach, and the projects named in research fields it reaches; text-only hits don't count
     var mayDiffer = new Dictionary<string, SortedSet<string>>();
     void MayDiffer(XmlElement op, string cls) {
       void Flag(string d) { d = d.Trim(); if (d == "") return; if (!mayDiffer.TryGetValue(d, out var s)) mayDiffer[d] = s = new(); s.Add($"{curMod.Name} ({cls})"); }
@@ -238,6 +238,7 @@ public static class TreeBuilder {
         var xp = xe.InnerText.Trim(); if (xp == "") continue;
         List<XmlNode> hit; try { hit = Select(xp); } catch { continue; }
         foreach (var n in hit) {
+          if (n.SelectSingleNode("ancestor-or-self::*[self::label or self::description]") != null) continue;
           var top = n; while (top.ParentNode != null && top.ParentNode != rootEl) top = top.ParentNode;
           if (top.ParentNode != rootEl || top is not XmlElement def) continue;
           if (def.Name.Contains("ResearchProjectDef")) Flag(def["defName"]?.InnerText ?? "");
