@@ -284,7 +284,7 @@ function pending() {
 
 // ---- checks ----
 function runChecks(all) {
-  const out = [], add = (d, text) => out.push({ d, text });
+  const out = [], add = (d, text, error) => out.push({ d, text, error: !!error });
   const color = {}, stack = [], inLoop = new Set();
   const dfs = d => {
     color[d] = 1; stack.push(d);
@@ -296,12 +296,12 @@ function runChecks(all) {
     stack.pop(); color[d] = 2;
   };
   for (const p of real()) if (!color[p.d]) dfs(p.d);
-  for (const d of inLoop) add(d, `${label(d)} is in a prerequisite loop, so it can never be researched.`);
+  for (const d of inLoop) add(d, `${label(d)} is in a prerequisite loop, so it can never be researched.`, true);
   const after = real().filter(p => !inLoop.has(p.d) && [...ancestors(p.d)].some(q => inLoop.has(q))).map(p => p.d);
   if (after.length) add(after[0], `${after.length} project${after.length > 1 ? "s need" : " needs"} a project in a loop, so can't be researched either: ${after.slice(0, 5).map(label).join(", ")}${after.length > 5 ? " and more" : ""}.`);
   for (const p of real()) {
     const d = p.d;
-    for (const q of rawPre(d).concat(rawHid(d))) if (!S.allByD[q]) add(d, `${label(d)} needs ${q}, which isn't in the mod list, so it can never be researched.`);
+    for (const q of rawPre(d).concat(rawHid(d))) if (!S.allByD[q]) add(d, `${label(d)} needs ${q}, which isn't in the mod list, so it can never be researched.`, true);
     const e = ERAS.indexOf(tech(d));
     if (e >= 0) for (const q of pre(d).concat(hid(d))) if (ERAS.indexOf(tech(q)) > e) add(d, `${label(d)} (${tech(d)}) needs ${label(q)} (${tech(q)}), a later tech level.`);
   }
@@ -321,8 +321,8 @@ function runChecks(all) {
   }
   for (const p of real()) if (p.isNew && !all[p.d].length) add(p.d, `${label(p.d)} unlocks nothing yet.`);
   for (const [t, v] of Object.entries(S.edits.tabs)) if (v.new && !real().some(p => tabOf(p.d) === t)) add(null, `The ${v.label} tab has no projects.`);
-  for (const [d, g] of S.emptied) if (!g.to) add(d, `${label(d)} has nothing left to unlock and no single project to take its place.`);
-  for (const i of S.stuck) add(null, `${cap(i.l)} was unlocked by ${label(i.from)}, which is deleted: move it to a project.`);
+  for (const [d, g] of S.emptied) if (!g.to) add(d, `${label(d)} has nothing left to unlock and no single project to take its place.`, true);
+  for (const i of S.stuck) add(null, `${cap(i.l)} was unlocked by ${label(i.from)}, which is deleted: move it to a project.`, true);
   return out;
 }
 
@@ -1181,6 +1181,10 @@ const Editor = {
   reset() { S.undo = []; S.redo = []; S.sel = null; S.multi.clear(); S.checked.clear(); S.ready = false; },
   render: () => render(),
   unbuilt: () => unbuilt(),
+  // emptied projects with the project taking each one's place
+  emptied() { const o = {}; for (const [d, g] of S.emptied) if (g.to) o[d] = g.to; return o; },
+  // the edits as built become the comparison for "not built"
+  built() { for (const c of COLLS) S.builtDocs[c] = JSON.parse(JSON.stringify(S.docs[c])); rebuild(); render(); },
   checks: () => S.checks,
   changeRows,
   select: d => select(d, true),

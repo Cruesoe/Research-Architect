@@ -68,6 +68,7 @@
 <div id="editor" hidden>
   <div class="bar">
     <div class="title"><b id="projname"></b><small id="projinfo"></small></div>
+    <button type="button" class="btn primary" id="buildbtn" title="Write your changes into the mod">Build</button>
     <button type="button" class="btn" id="refreshbtn" title="Read the mod list again">Refresh</button>
     <button type="button" class="btn" id="undobtn" title="Ctrl+Z">Undo</button>
     <button type="button" class="btn" id="redobtn" title="Ctrl+Y">Redo</button>
@@ -96,6 +97,7 @@
       <button type="button" role="tab" id="sumtab" aria-selected="true">Summary</button>
       <button type="button" role="tab" id="chgtab" aria-selected="false">Changes</button>
       <button type="button" role="tab" id="chktab" aria-selected="false">Warnings</button>
+      <button type="button" role="tab" id="bldtab" aria-selected="false" hidden>Build</button>
       <button type="button" class="btn close" id="drawerclose">Close</button>
     </div>
     <div class="body" id="drawerbody"></div>

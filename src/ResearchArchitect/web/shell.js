@@ -4,10 +4,11 @@ const screens = ["welcome", "setup", "progress", "editor"];
 const showScreen = s => { for (const k of screens) $(k).hidden = k !== s; };
 
 const Shell = {
-  env: null, project: null, read: null, drawerTab: "summary",
+  env: null, project: null, read: null, drawerTab: "summary", report: null,
   changed() {
     const n = Editor.unbuilt().length;
     $("drawerbtn").textContent = n ? `Changes (${n})` : "Changes";
+    $("buildbtn").textContent = n ? `Build (${n})` : "Build";
     const w = Editor.checks().length;
     $("chktab").textContent = w ? `Warnings (${w})` : "Warnings";
     if (!$("drawer").hidden && Shell.drawerTab !== "summary") drawer();
@@ -137,7 +138,7 @@ async function readMods(refresh) {
   clearInterval(readTimer);
   Shell.read = r;
   Shell.project.lastRead = r.lastRead;
-  if (!refresh) Editor.reset();
+  if (!refresh) { Editor.reset(); Shell.report = null; }
   Editor.load(JSON.parse(r.tree), Shell.project.edits, Shell.project.built, (r.mods || []).map(m => ({ id: m.id, name: m.name })));
   showScreen("editor");
   toolbar();
@@ -153,7 +154,49 @@ function toolbar() {
   $("projinfo").textContent = `${m.mods} mods${p.list ? " (" + p.list + ")" : ""} · read ${when}`;
 }
 $("refreshbtn").onclick = () => readMods(true);
-$("closebtn").onclick = async () => { await host.call("close"); Shell.project = null; Editor.reset(); closeDrawer(); welcome(); };
+
+// ---- build ----
+async function build(approveAbout) {
+  const errors = Editor.checks().filter(c => c.error);
+  if (errors.length) { openDrawer("checks"); say(`Fix ${errors.length === 1 ? "the problem" : `the ${errors.length} problems`} marked "must fix" first: nothing was built.`, true); return; }
+  showScreen("progress");
+  $("readtitle").textContent = "Building…";
+  $("readline").textContent = "";
+  readStart = Date.now();
+  clearInterval(readTimer);
+  readTimer = setInterval(() => { $("readtime").textContent = `${Math.floor((Date.now() - readStart) / 1000)} s`; }, 500);
+  let r;
+  try { r = await host.call("build", { emptied: Editor.emptied(), approveAbout }); }
+  catch (e) { clearInterval(readTimer); showScreen("editor"); say(e.message, true); return; }
+  clearInterval(readTimer);
+  showScreen("editor");
+  if (r.askAbout) { askAbout(r.askAbout); return; }
+  if (r.problems) { Shell.report = { problems: r.problems }; openDrawer("build"); say("Nothing was built: see the Build tab.", true); return; }
+  Shell.report = r;
+  Shell.project.lastBuilt = r.lastBuilt;
+  Editor.built();
+  Shell.changed();
+  openDrawer("build");
+  say(r.check.length ? `Built, but ${r.check.length} change${r.check.length > 1 ? "s" : ""} didn't take: see the Build tab.` : "Built.", r.check.length > 0);
+}
+function askAbout(a) {
+  const dlg = $("dlg");
+  const list = (title, items) => { if (!items.length) return []; const u = el("ul"); for (const t of items) u.append(el("li", null, t)); return [el("p", null, title), u]; };
+  const yes = el("button", "btn primary", "Change About.xml"), no = el("button", "btn", "Build without it"), cancel = el("button", "btn", "Cancel");
+  for (const b of [yes, no, cancel]) b.type = "button";
+  yes.onclick = () => { dlg.close(); build(true); };
+  no.onclick = () => { dlg.close(); build(false); };
+  cancel.onclick = () => dlg.close();
+  const actions = el("div", "actions"); actions.append(yes, no, cancel);
+  const body = el("div", "dbody");
+  body.append(el("p", null, "Your mod patches these mods, so it should load after them. Build can set that in your About.xml (loadAfter)."),
+    ...list("Add:", a.add), ...list("No longer needed:", a.remove));
+  dlg.replaceChildren(el("h2", null, "Change your About.xml?"), body, actions);
+  dlg.showModal();
+}
+$("buildbtn").onclick = () => build(null);
+
+$("closebtn").onclick = async () => { await host.call("close"); Shell.project = null; Shell.report = null; Editor.reset(); closeDrawer(); welcome(); };
 
 // ---- details panel: width and shown or hidden ----
 let settings = { panelWidth: 460, panelHidden: false };
@@ -214,13 +257,17 @@ $("drawerclose").onclick = closeDrawer;
 $("sumtab").onclick = () => openDrawer("summary");
 $("chgtab").onclick = () => openDrawer("changes");
 $("chktab").onclick = () => openDrawer("checks");
+$("bldtab").onclick = () => openDrawer("build");
 
 const modName = m => m.name ? `${m.name} (${m.id})` : m.id + (m.workshop ? ` (Workshop ${m.workshop})` : "");
 function drawer() {
   $("sumtab").setAttribute("aria-selected", String(Shell.drawerTab === "summary"));
   $("chgtab").setAttribute("aria-selected", String(Shell.drawerTab === "changes"));
   $("chktab").setAttribute("aria-selected", String(Shell.drawerTab === "checks"));
+  $("bldtab").setAttribute("aria-selected", String(Shell.drawerTab === "build"));
+  $("bldtab").hidden = !Shell.report;
   const body = $("drawerbody");
+  if (Shell.drawerTab === "build") { body.replaceChildren(report()); return; }
   if (Shell.drawerTab === "changes") {
     let filter = body.querySelector("#chgfilter");
     const had = filter && document.activeElement === filter, at = filter ? filter.selectionStart : 0;
@@ -241,6 +288,7 @@ function drawer() {
     if (!checks.length) list.append(el("div", "item", "No problems found."));
     for (const c of checks) {
       const row = el("div", "item"); row.append(el("div", null, c.text));
+      if (c.error) row.prepend(el("span", "badge special", "must fix"));
       if (c.d) { const b = el("button", "btn", "Show"); b.type = "button"; b.onclick = () => Editor.select(c.d); row.append(b); }
       list.append(row);
     }
@@ -282,6 +330,25 @@ function drawer() {
   }
   const grid = el("div", "summary"); grid.append(...sections);
   body.replaceChildren(grid);
+}
+
+function report() {
+  const r = Shell.report, grid = el("div", "summary");
+  const sec = (title, ...nodes) => { const s = el("section"); s.append(el("h4", null, title), ...nodes); grid.append(s); };
+  const ul = items => { const u = el("ul"); for (const t of items) u.append(el("li", null, t)); return u; };
+  if (r.problems) { sec(`Not built: ${r.problems.length} problem${r.problems.length > 1 ? "s" : ""}`, ul(r.problems)); return grid; }
+  const when = new Date(r.lastBuilt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  sec("Built", el("div", "big", `${r.written.length} file${r.written.length === 1 ? "" : "s"}`), el("div", "muted", `at ${when}`), ul(r.written.concat(r.deleted.map(f => "Removed: " + f))));
+  const counts = Object.entries(r.counts);
+  sec("Changes", counts.length ? ul(counts.map(([k, n]) => `${n} ${k}`)) : el("div", "muted", "None: the mod changes nothing."));
+  sec(r.check.length ? `Didn't take (${r.check.length})` : "Check", r.check.length ? ul(r.check) : el("div", "muted", "Every change shows when the mods are read with your mod."));
+  if (r.skipped.length) sec(`Applies to nothing now (${r.skipped.length})`, el("div", "muted", "These name something the mod list no longer has, so they weren't built."), ul(r.skipped));
+  if (r.later.length) sec(`Loading after yours (${r.later.length})`, el("div", "muted", "These mods change the same defs and load later, so their changes win where they overlap."),
+    ul(r.later.map(l => `${l.mod}: ${l.defs.slice(0, 6).join(", ")}${l.defs.length > 6 ? ` and ${l.defs.length - 6} more` : ""}`)));
+  const ab = [...r.about.add.map(m => "Load after " + m), ...r.about.remove.map(m => "No longer after " + m)];
+  if (ab.length) sec(r.about.applied ? "About.xml changed" : "About.xml not changed", r.about.applied ? ul(ab) : el("div", "muted", "Your mod should load after: " + r.about.add.join(", ")));
+  if (r.notes.length) sec("Notes", ul(r.notes));
+  return grid;
 }
 
 welcome();

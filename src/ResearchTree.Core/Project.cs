@@ -32,6 +32,11 @@ public sealed class Project {
   // files the last build wrote, relative to the mod folder
   public List<string> Written { get; set; } = new();
   public DateTime? LastBuilt { get; set; }
+  // the app wrote About.xml, so Build may change it without asking
+  public bool OwnsAbout { get; set; }
+  // LoadFolders.xml lines and About.xml loadAfter entries the app added, as "attribute|mods|folder" and package IDs
+  public List<string> FolderLines { get; set; } = new();
+  public List<string> LoadAfterAdded { get; set; } = new();
 
   [JsonIgnore] public string Path { get; set; }
   [JsonIgnore] public string ModDir => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path), Mod);

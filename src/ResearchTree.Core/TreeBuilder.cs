@@ -202,10 +202,14 @@ public static class TreeBuilder {
     var unknown = new Dictionary<string, HashSet<string>>(); int patchErrors = 0, opsRun = 0;
     Mod curMod = null;
     bool IsFork(Mod m) => m.Id.StartsWith("cruesoe.progressionless");
+    // --patched-by <package ID>: for each def that mod patches, every mod patching it, in load order
+    var patchedBy = opts.ContainsKey("patched-by") ? new Dictionary<XmlNode, List<string>>() : null;
     void Touch(XmlNode n) {
-      if (curMod == null || !IsFork(curMod)) return;
+      if (curMod == null) return;
       while (n != null && n.ParentNode != rootEl) n = n.ParentNode;
       if (n == null) return;
+      if (patchedBy != null) { if (!patchedBy.TryGetValue(n, out var pl)) patchedBy[n] = pl = new(); if (!pl.Contains(curMod.Id)) pl.Add(curMod.Id); }
+      if (!IsFork(curMod)) return;
       if (!defTouchedBy.TryGetValue(n, out var dt)) defTouchedBy[n] = dt = new();
       dt.Add(curMod.Id);
       if (!n.Name.Contains("ResearchProjectDef")) return;
@@ -686,7 +690,8 @@ public static class TreeBuilder {
 
     // --details 1: bench (rb), facilities (rf), VFE Tribals' work unlocks (wk), special rules (sp), read-only fields (ro);
     // in meta, research benches with the facilities each can link (benches), facility labels (facilities) and work type labels (work)
-    Dictionary<string, object> benches = null, facilities = null, work = null;
+    // and the mod defining each bench and facility (defPk)
+    Dictionary<string, object> benches = null, facilities = null, work = null, defPk = null;
     if (opts.ContainsKey("details")) {
       var thingEls = new Dictionary<string, XmlElement>();
       work = new();
@@ -740,6 +745,8 @@ public static class TreeBuilder {
         usedFacilities.UnionWith(links);
       }
       foreach (var f in usedFacilities.OrderBy(f => f, StringComparer.Ordinal)) facilities[f] = ThingLabel(f);
+      defPk = new();
+      foreach (var d in benches.Keys.Concat(facilities.Keys).Distinct()) if (thingEls.TryGetValue(d, out var t)) defPk[d] = origin.GetValueOrDefault(t).mod?.Id ?? "";
     }
 
     // ---- Research: Unified: ResearchLevelAssigner.AssignAll, run after defs resolve and before Research: Organized ----
@@ -994,7 +1001,13 @@ public static class TreeBuilder {
     if (opts.ContainsKey("refs")) meta["tabMods"] = tabMods;
     if (cardMeta != null) meta["card"] = cardMeta;
     if (scanMeta != null) meta["scan"] = scanMeta;
-    if (benches != null) { meta["benches"] = benches; meta["facilities"] = facilities; meta["work"] = work; }
+    if (patchedBy != null) {
+      var target = opts["patched-by"].ToLowerInvariant();
+      meta["patchedBy"] = patchedBy.Where(kv => kv.Value.Contains(target) && kv.Key is XmlElement)
+        .GroupBy(kv => kv.Key.Name + "|" + (((XmlElement)kv.Key)["defName"]?.InnerText.Trim() ?? ""))
+        .ToDictionary(g => g.Key, g => g.SelectMany(kv => kv.Value).Distinct().ToList());
+    }
+    if (benches != null) { meta["benches"] = benches; meta["facilities"] = facilities; meta["work"] = work; meta["defPk"] = defPk; }
     var result = new TreeResult { Projects = projects, Tabs = tabs, Meta = meta, Doc = doc };
     log($"{loaded} research projects loaded, {notLoaded.Count} more ProgressionLESS projects not loaded; {projects.Count} total ({projects.Values.Count(p => (string)p["k"] == "fork")} ProgressionLESS) written to {outPath} ({sw.Elapsed.TotalSeconds:F0}s)");
     if (missing.Count > 0) log("active but not found: " + string.Join(", ", missing));

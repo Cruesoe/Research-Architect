@@ -11,6 +11,8 @@ sealed class Bridge {
   readonly Settings settings;
   Project project;
   bool reading;
+  // the tree as last read, without the mod's own output
+  string lastTree;
   DateTime lastBackup;
 
   public Bridge(MainForm form, Settings settings, string startPath) {
@@ -34,6 +36,7 @@ sealed class Bridge {
       case "open": return Open((string)a["path"]);
       case "close": project = null; form.SetTitle(null); return null;
       case "read": return await Read();
+      case "build": return await Build(a);
       case "apply":
         if (project == null) throw new UserError("No project is open.");
         var undo = new List<(string, string, JsonNode)>();
@@ -124,6 +127,7 @@ sealed class Bridge {
     p.Prefix = ((string)a["prefix"] ?? "").Trim();
     if (p.Prefix == "" || !ModLists.DefNameFormat.IsMatch(p.Prefix)) throw new UserError("The prefix can hold only letters, numbers, - and _.");
     p.Mod = Path.GetFileName(dir);
+    p.OwnsAbout = (string)mod["kind"] != "existing";
     p.Path = Project.PathFor(dir);
     if (File.Exists(p.Path)) throw new UserError($"There's already a project for this mod ({Path.GetFileName(p.Path)}). Open it instead.");
     if ((string)mod["kind"] != "existing") WriteAbout(dir, p);
@@ -156,7 +160,7 @@ sealed class Bridge {
   }
 
   JsonNode Opened(Project p) {
-    project = p;
+    project = p; lastTree = null;
     settings.AddRecent(p.Path);
     form.SetTitle(p.ModName);
     Log.Write($"Opened {p.Path}");
@@ -199,7 +203,7 @@ sealed class Bridge {
       var removed = p.LastRead == null ? new List<string>() : before.Except(ids).ToList();
       foreach (var (k, v) in workshop) p.WorkshopIds[k] = v;
       p.LastReadIds = ids; p.LastRead = started;
-      if (project == p) Save();
+      if (project == p) { Save(); lastTree = json; }
       Log.Write($"Read {ids.Count} mods in {(DateTime.Now - started).TotalSeconds:F0}s; {added.Count} added, {removed.Count} removed, {missing.Count} missing");
       var res = new JsonObject {
         ["tree"] = json, ["lastRead"] = started.ToString("o"),
@@ -208,6 +212,73 @@ sealed class Bridge {
       return res;
     } finally { reading = false; }
   }
+
+  static readonly (string Id, string Name)[] Dlc = { ("ludeon.rimworld.royalty", "Royalty"), ("ludeon.rimworld.ideology", "Ideology"), ("ludeon.rimworld.biotech", "Biotech"), ("ludeon.rimworld.anomaly", "Anomaly"), ("ludeon.rimworld.odyssey", "Odyssey") };
+
+  // writes the mod from every change, then reads the mods again with it to check each change took
+  async Task<JsonNode> Build(JsonObject a) {
+    if (project == null) throw new UserError("No project is open.");
+    if (reading) throw new UserError("The mods are being read. Build when that's done.");
+    if (lastTree == null) throw new UserError("Read the mods first.");
+    var g = GamePaths.Find();
+    if (g.Problem() is { } problem) throw new UserError(problem);
+    var p = project;
+    var installed = ModLists.Installed(g);
+    var input = new BuildInput { Tree = JsonNode.Parse(lastTree).AsObject(), Edits = p.Edits, PackageId = p.PackageId };
+    foreach (var (id, m) in installed) input.Mods[id] = (m.PackageId, m.Name);
+    foreach (var (id, name) in Dlc) input.Mods[id] = (id, name);
+    foreach (var (d, to) in a["emptied"]?.AsObject() ?? new JsonObject()) input.Emptied[d] = (string)to;
+    var r = Generator.Build(input);
+    if (r.Problems.Count > 0) return new JsonObject { ["problems"] = Strings(r.Problems) };
+    if (ModWriter.Writable(p.ModDir) is { } locked) throw new UserError(locked);
+    var plan = ModWriter.Plan(p.ModDir, p, r);
+    if (plan.Problems.Count > 0) return new JsonObject { ["problems"] = Strings(plan.Problems) };
+    var aboutChange = plan.AboutAdd.Count + plan.AboutRemove.Count > 0;
+    bool? approve = a["approveAbout"] is JsonValue av ? av.GetValue<bool>() : null;
+    string Name(string id) => installed.TryGetValue(id.ToLowerInvariant(), out var m) ? m.Name : id;
+    if (aboutChange && !p.OwnsAbout && approve == null)
+      return new JsonObject { ["askAbout"] = new JsonObject { ["add"] = Strings(plan.AboutAdd.Select(Name)), ["remove"] = Strings(plan.AboutRemove.Select(Name)) } };
+    var aboutApplied = aboutChange && (p.OwnsAbout || approve == true);
+    reading = true;
+    try {
+      try { ModWriter.Apply(p.ModDir, plan, aboutApplied, p); }
+      catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Build failed: " + e.Message); throw new UserError("The build couldn't be written: " + e.Message); }
+      p.Built = (JsonObject)p.Edits.DeepClone(); p.LastBuilt = DateTime.Now;
+      Save();
+      Log.Write($"Built {plan.Files.Count} files, deleted {plan.Delete.Count}");
+      form.Event("progress", JsonValue.Create("Checking the build: reading the mods with it"));
+      var (check, later) = await Task.Run(() => {
+        var ids = p.ModListSource == "saved" ? p.ModIds.ToList() : ModLists.Read(g.ModsConfigPath);
+        if (!ids.Contains(p.PackageId, StringComparer.OrdinalIgnoreCase)) ids.Add(p.PackageId);
+        var after = TreeBuilder.Build(new TreeOptions {
+          GameDir = g.GameDir, WorkshopDir = g.WorkshopDir, ModsConfigPath = g.ModsConfigPath, SafeXml = true, ModIds = ids,
+          Options = new() { ["refs"] = "1", ["start"] = "1", ["no-forks"] = "1", ["knowledge-cost"] = "1", ["details"] = "1", ["local"] = p.ModDir, ["patched-by"] = p.PackageId },
+          Log = line => { Log.Write(line); form.Event("progress", JsonValue.Create(line)); } });
+        var check = Generator.Check(r, JsonNode.Parse(after.ToJson()).AsObject());
+        var order = ((List<string>)after.Meta["packages"]).Select(x => x.ToLowerInvariant()).ToList();
+        var mine = order.IndexOf(p.PackageId.ToLowerInvariant());
+        var later = new SortedDictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (def, mods) in (Dictionary<string, List<string>>)after.Meta["patchedBy"]) {
+          if (!r.Patched.Contains(def)) continue;
+          foreach (var m in mods) if (order.IndexOf(m.ToLowerInvariant()) > mine) {
+            if (!later.TryGetValue(Name(m), out var s)) later[Name(m)] = s = new();
+            s.Add(def[(def.IndexOf('|') + 1)..]);
+          }
+        }
+        return (check, later);
+      });
+      Log.Write($"Build check: {check.Count} changes didn't take, {later.Count} later mods change the same defs");
+      return new JsonObject {
+        ["written"] = Strings(plan.Files.Keys), ["deleted"] = Strings(plan.Delete), ["loadFolders"] = plan.LoadFolders != null,
+        ["counts"] = new JsonObject(r.Counts.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode)kv.Value))),
+        ["skipped"] = Strings(r.Skipped), ["check"] = Strings(check), ["notes"] = Strings(plan.Notes),
+        ["about"] = new JsonObject { ["add"] = Strings(plan.AboutAdd.Select(Name)), ["remove"] = Strings(plan.AboutRemove.Select(Name)), ["applied"] = aboutApplied },
+        ["later"] = new JsonArray(later.Select(kv => (JsonNode)new JsonObject { ["mod"] = kv.Key, ["defs"] = Strings(kv.Value) }).ToArray()),
+        ["lastBuilt"] = p.LastBuilt?.ToString("o"), ["built"] = p.Built.DeepClone() };
+    } finally { reading = false; }
+  }
+
+  static JsonArray Strings(IEnumerable<string> list) => new(list.Select(x => (JsonNode)x).ToArray());
 
   // package IDs with their names where installed, and Workshop IDs where known
   static JsonArray Named(List<string> ids, Project p, Dictionary<string, ModLists.ModInfo> installed) {
