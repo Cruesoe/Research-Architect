@@ -684,6 +684,64 @@ public static class TreeBuilder {
       log($"Reference scan: {scan.Assemblies} assemblies, {scan.Types} types, {scan.Other.Values.Sum(l => l.Count)} other unlocks on {scan.Other.Count} projects, {scan.Code.Count} projects bound in code, {scan.Strings.Count} named in code strings, {mayDiffer.Keys.Count(projects.ContainsKey)} may differ ({sw.Elapsed.TotalSeconds:F0}s)");
     }
 
+    // --details 1: bench (rb), facilities (rf), VFE Tribals' work unlocks (wk), special rules (sp), read-only fields (ro);
+    // in meta, research benches with the facilities each can link (benches), facility labels (facilities) and work type labels (work)
+    Dictionary<string, object> benches = null, facilities = null, work = null;
+    if (opts.ContainsKey("details")) {
+      var thingEls = new Dictionary<string, XmlElement>();
+      work = new();
+      foreach (var e in rootEl.ChildNodes.OfType<XmlElement>()) {
+        if (e.GetAttribute("Abstract").Equals("true", StringComparison.OrdinalIgnoreCase) || !MayRequireOk(e)) continue;
+        if (IsThingDef(e) || e.Name == "WorkTypeDef") {
+          var ch = Chain(e); var dn = Field(ch, "defName"); if (dn == "") continue;
+          if (e.Name == "WorkTypeDef") work[dn] = Field(ch, "labelShort") is var ls && ls != "" ? ls : Label(ch);
+          else thingEls[dn] = e;
+        }
+      }
+      string ThingLabel(string d) => thingEls.TryGetValue(d, out var t) ? Label(Chain(t)) : d;
+      bool True(string v) => v.Equals("true", StringComparison.OrdinalIgnoreCase);
+      var usedBenches = new HashSet<string>(); var usedFacilities = new HashSet<string>();
+      foreach (var e in rootEl.ChildNodes.OfType<XmlElement>()) {
+        if (!e.Name.Contains("ResearchProjectDef") || e.GetAttribute("Abstract").Equals("true", StringComparison.OrdinalIgnoreCase) || !MayRequireOk(e)) continue;
+        var ch = Chain(e); var dn = Field(ch, "defName");
+        if (!projects.TryGetValue(dn, out var p) || p.ContainsKey("na")) continue;
+        var rb = Field(ch, "requiredResearchBuilding"); var rf = ListField(ch, "requiredResearchFacilities");
+        p["rb"] = rb; p["rf"] = rf;
+        if (rb != "") usedBenches.Add(rb);
+        usedFacilities.UnionWith(rf);
+        if (e.Name.EndsWith("TribalResearchProjectDef"))
+          p["wk"] = new Dictionary<string, object> {
+            ["types"] = ListField(ch, "unlocksWorkTypes"),
+            ["tags"] = Field(ch, "unlocksWorkTags").Split(',').Select(s => s.Trim()).Where(s => s != "" && s != "None").ToList(),
+            ["designators"] = ListField(ch, "unlocksDesignators") };
+        var sp = new List<string>();
+        if (Field(ch, "knowledgeCategory") is var kc && kc != "") sp.Add("knowledge:" + kc);
+        if (True(Field(ch, "requireGravEngineInspected"))) sp.Add("grav");
+        if (ch.Select(c => Last(c, "hideWhen")).FirstOrDefault(h => h != null) is XmlElement hw && hw.ChildNodes.OfType<XmlElement>().Any(c => True(c.InnerText.Trim()))) sp.Add("hideWhen");
+        if (True(Field(ch, "requiresMechanitor"))) sp.Add("mechanitor");
+        var analyzed = ListField(ch, "requiredAnalyzed");
+        if (analyzed.Count > 0) sp.Add("analyzed:" + string.Join(", ", analyzed.Select(ThingLabel)));
+        if (sp.Count > 0) p["sp"] = sp;
+        var ro = new Dictionary<string, object>();
+        if (ListField(ch, "customUnlockTexts") is { Count: > 0 } cut) ro["unlockTexts"] = cut;
+        if (ListField(ch, "tags") is { Count: > 0 } tg) ro["tags"] = tg;
+        if (ListField(ch, "heldByFactionCategoryTags") is { Count: > 0 } held) ro["heldBy"] = held;
+        if (ro.Count > 0) p["ro"] = ro;
+      }
+      benches = new(); facilities = new();
+      foreach (var (dn, e) in thingEls) {
+        var ch = Chain(e);
+        if (!usedBenches.Contains(dn) && !Field(ch, "thingClass").EndsWith("ResearchBench")) continue;
+        var links = ch.SelectMany(c => c.ChildNodes.OfType<XmlElement>().Where(x => x.Name == "comps"))
+          .SelectMany(c => c.ChildNodes.OfType<XmlElement>()).Where(li => li.GetAttribute("Class").EndsWith("CompProperties_AffectedByFacilities"))
+          .SelectMany(li => li.ChildNodes.OfType<XmlElement>().Where(x => x.Name == "linkableFacilities"))
+          .SelectMany(l => l.ChildNodes.OfType<XmlElement>().Where(MayRequireOk)).Select(li => li.InnerText.Trim()).Distinct().ToList();
+        benches[dn] = new Dictionary<string, object> { ["l"] = Label(ch), ["f"] = links };
+        usedFacilities.UnionWith(links);
+      }
+      foreach (var f in usedFacilities.OrderBy(f => f, StringComparer.Ordinal)) facilities[f] = ThingLabel(f);
+    }
+
     // ---- Research: Unified: ResearchLevelAssigner.AssignAll, run after defs resolve and before Research: Organized ----
     {
       var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -936,6 +994,7 @@ public static class TreeBuilder {
     if (opts.ContainsKey("refs")) meta["tabMods"] = tabMods;
     if (cardMeta != null) meta["card"] = cardMeta;
     if (scanMeta != null) meta["scan"] = scanMeta;
+    if (benches != null) { meta["benches"] = benches; meta["facilities"] = facilities; meta["work"] = work; }
     var result = new TreeResult { Projects = projects, Tabs = tabs, Meta = meta, Doc = doc };
     log($"{loaded} research projects loaded, {notLoaded.Count} more ProgressionLESS projects not loaded; {projects.Count} total ({projects.Values.Count(p => (string)p["k"] == "fork")} ProgressionLESS) written to {outPath} ({sw.Elapsed.TotalSeconds:F0}s)");
     if (missing.Count > 0) log("active but not found: " + string.Join(", ", missing));

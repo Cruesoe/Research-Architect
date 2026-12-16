@@ -74,8 +74,15 @@ public sealed class Project {
   public void Save() {
     var tmp = Path + ".tmp";
     File.WriteAllText(tmp, ToJson(), new System.Text.UTF8Encoding(false));
-    if (File.Exists(Path)) File.Replace(tmp, Path, null); else File.Move(tmp, Path);
+    // a virus scanner or indexer can hold the file for a moment just after a save
+    for (int attempt = 1; ; attempt++) {
+      try { if (File.Exists(Path)) File.Replace(tmp, Path, null); else File.Move(tmp, Path); return; }
+      catch (Exception e) when (attempt < 5 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(100 * attempt); }
+    }
   }
+
+  public JsonNode Get(string collection, string id) =>
+    Edits.TryGetPropertyValue(collection, out var c) && c is JsonObject o && o.TryGetPropertyValue(id, out var v) ? v?.DeepClone() : null;
 
   // one change: a null value removes it
   public void Set(string collection, string id, JsonNode value) {

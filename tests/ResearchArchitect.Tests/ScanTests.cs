@@ -30,12 +30,12 @@ public sealed class ScanTests {
   public void FindsTypedFieldsAndSkipsCoveredOnes() {
     var r = Scan("""
       <Defs>
-        <ThingDef><defName>Generator</defName><researchPrerequisites><li>Prereq</li></researchPrerequisites>
+        <ThingDef><defName>Generator</defName><label>generator</label><researchPrerequisites><li>Prereq</li></researchPrerequisites>
           <comps><li Class="CompProperties_Upgrade"><researchProject>Upgrade</researchProject><other>Fuel</other></li></comps></ThingDef>
         <RimWorld.StartDef><defName>Scenario</defName><holder><projects><li>Start</li></projects></holder></RimWorld.StartDef>
       </Defs>
       """);
-    Assert.Equal(new[] { "ThingDef", "Generator", "comps/researchProject", "test.mod" }, Assert.Single(r.Other["Upgrade"]));
+    Assert.Equal(new[] { "ThingDef", "Generator", "comps/researchProject", "test.mod", "generator" }, Assert.Single(r.Other["Upgrade"]));
     Assert.Equal("holder/projects", Assert.Single(r.Other["Start"])[2]);
     Assert.False(r.Other.ContainsKey("Prereq"));
     Assert.False(r.Other.ContainsKey("Fuel"));

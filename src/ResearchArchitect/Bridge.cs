@@ -34,10 +34,21 @@ sealed class Bridge {
       case "open": return Open((string)a["path"]);
       case "close": project = null; form.SetTitle(null); return null;
       case "read": return await Read();
-      case "set":
+      case "apply":
         if (project == null) throw new UserError("No project is open.");
-        project.Set((string)a["coll"], (string)a["id"], a["value"]);
-        Save(); return null;
+        var undo = new List<(string, string, JsonNode)>();
+        try {
+          foreach (var c in a["changes"].AsArray()) {
+            string coll = (string)c["coll"], id = (string)c["id"];
+            undo.Add((coll, id, project.Get(coll, id)));
+            project.Set(coll, id, c["value"]);
+          }
+          Save();
+        } catch {
+          for (int i = undo.Count - 1; i >= 0; i--) project.Set(undo[i].Item1, undo[i].Item2, undo[i].Item3);
+          throw;
+        }
+        return null;
       case "openLog": System.Diagnostics.Process.Start("explorer.exe", AppPaths.Logs); return null;
       default: throw new UserError("Unknown request: " + op);
     }
@@ -159,7 +170,7 @@ sealed class Bridge {
     try {
       if ((DateTime.Now - lastBackup).TotalMinutes >= 5) { project.Backup(AppPaths.Backups); lastBackup = DateTime.Now; }
       project.Save();
-    } catch (IOException e) { throw new UserError("The project couldn't be saved: " + e.Message); }
+    } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Save failed: " + e.Message); throw new UserError("The project couldn't be saved: " + e.Message); }
   }
 
   async Task<JsonNode> Read() {
@@ -176,7 +187,7 @@ sealed class Bridge {
           GameDir = g.GameDir, WorkshopDir = g.WorkshopDir, ModsConfigPath = g.ModsConfigPath, SafeXml = true,
           ModIds = p.ModListSource == "saved" ? p.ModIds : null,
           SkipFiles = new HashSet<string>(p.Written.Select(f => Path.GetFullPath(Path.Combine(p.ModDir, f))), StringComparer.OrdinalIgnoreCase),
-          Options = new() { ["refs"] = "1", ["start"] = "1", ["no-forks"] = "1", ["scan"] = "1", ["knowledge-cost"] = "1" },
+          Options = new() { ["refs"] = "1", ["start"] = "1", ["no-forks"] = "1", ["scan"] = "1", ["knowledge-cost"] = "1", ["details"] = "1" },
           Log = line => { Log.Write(line); form.Event("progress", JsonValue.Create(line)); } });
         var ids = ((List<string>)r.Meta["packages"]).ToList();
         var installed = ModLists.Installed(g);
@@ -192,7 +203,8 @@ sealed class Bridge {
       Log.Write($"Read {ids.Count} mods in {(DateTime.Now - started).TotalSeconds:F0}s; {added.Count} added, {removed.Count} removed, {missing.Count} missing");
       var res = new JsonObject {
         ["tree"] = json, ["lastRead"] = started.ToString("o"),
-        ["added"] = Named(added, p, installed), ["removed"] = Named(removed, p, installed), ["missing"] = Named(missing, p, installed) };
+        ["added"] = Named(added, p, installed), ["removed"] = Named(removed, p, installed), ["missing"] = Named(missing, p, installed),
+        ["mods"] = Named(ids.Except(missing).ToList(), p, installed) };
       return res;
     } finally { reading = false; }
   }

@@ -69,6 +69,10 @@
   <div class="bar">
     <div class="title"><b id="projname"></b><small id="projinfo"></small></div>
     <button type="button" class="btn" id="refreshbtn" title="Read the mod list again">Refresh</button>
+    <button type="button" class="btn" id="undobtn" title="Ctrl+Z">Undo</button>
+    <button type="button" class="btn" id="redobtn" title="Ctrl+Y">Redo</button>
+    <button type="button" class="btn" id="newprojbtn">New project…</button>
+    <button type="button" class="btn" id="tabsbtn">Tabs…</button>
     <select id="tabpick" aria-label="Research tab"></select>
     <input id="search" type="search" placeholder="Find a project or item" aria-label="Find a project or item">
     <div class="zoom" role="group" aria-label="Zoom">
@@ -91,11 +95,14 @@
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="sumtab" aria-selected="true">Summary</button>
       <button type="button" role="tab" id="chgtab" aria-selected="false">Changes</button>
+      <button type="button" role="tab" id="chktab" aria-selected="false">Warnings</button>
       <button type="button" class="btn close" id="drawerclose">Close</button>
     </div>
     <div class="body" id="drawerbody"></div>
   </div>
 </div>
+
+<dialog id="dlg"></dialog>
 
 <script src="host.js"></script>
 <script src="editor.js"></script>

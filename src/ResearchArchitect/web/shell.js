@@ -8,7 +8,9 @@ const Shell = {
   changed() {
     const n = Editor.unbuilt().length;
     $("drawerbtn").textContent = n ? `Changes (${n})` : "Changes";
-    if (!$("drawer").hidden && Shell.drawerTab === "changes") drawer();
+    const w = Editor.checks().length;
+    $("chktab").textContent = w ? `Warnings (${w})` : "Warnings";
+    if (!$("drawer").hidden && Shell.drawerTab !== "summary") drawer();
   },
 };
 
@@ -66,7 +68,6 @@ function setup() {
   document.querySelector('input[name=mod][value=new]').checked = true;
   suggest();
 }
-const words = s => s.split(/[^A-Za-z0-9]+/).filter(Boolean);
 let touchedId = false, touchedPrefix = false;
 function suggest() {
   const name = $("modname").value.trim(), author = $("author").value.trim();
@@ -136,7 +137,8 @@ async function readMods(refresh) {
   clearInterval(readTimer);
   Shell.read = r;
   Shell.project.lastRead = r.lastRead;
-  Editor.load(JSON.parse(r.tree), Shell.project.edits, Shell.project.built);
+  if (!refresh) Editor.reset();
+  Editor.load(JSON.parse(r.tree), Shell.project.edits, Shell.project.built, (r.mods || []).map(m => ({ id: m.id, name: m.name })));
   showScreen("editor");
   toolbar();
   say("");
@@ -151,7 +153,7 @@ function toolbar() {
   $("projinfo").textContent = `${m.mods} mods${p.list ? " (" + p.list + ")" : ""} · read ${when}`;
 }
 $("refreshbtn").onclick = () => readMods(true);
-$("closebtn").onclick = async () => { await host.call("close"); Shell.project = null; S.ready = false; closeDrawer(); welcome(); };
+$("closebtn").onclick = async () => { await host.call("close"); Shell.project = null; Editor.reset(); closeDrawer(); welcome(); };
 
 // ---- details panel: width and shown or hidden ----
 let settings = { panelWidth: 460, panelHidden: false };
@@ -211,17 +213,37 @@ $("drawerbtn").onclick = () => $("drawer").hidden || Shell.drawerTab !== "change
 $("drawerclose").onclick = closeDrawer;
 $("sumtab").onclick = () => openDrawer("summary");
 $("chgtab").onclick = () => openDrawer("changes");
+$("chktab").onclick = () => openDrawer("checks");
 
 const modName = m => m.name ? `${m.name} (${m.id})` : m.id + (m.workshop ? ` (Workshop ${m.workshop})` : "");
 function drawer() {
   $("sumtab").setAttribute("aria-selected", String(Shell.drawerTab === "summary"));
   $("chgtab").setAttribute("aria-selected", String(Shell.drawerTab === "changes"));
+  $("chktab").setAttribute("aria-selected", String(Shell.drawerTab === "checks"));
   const body = $("drawerbody");
   if (Shell.drawerTab === "changes") {
-    const rows = changeRows();
+    let filter = body.querySelector("#chgfilter");
+    const had = filter && document.activeElement === filter, at = filter ? filter.selectionStart : 0;
+    if (!filter) {
+      filter = el("input"); filter.type = "search"; filter.id = "chgfilter"; filter.placeholder = "Filter changes"; filter.setAttribute("aria-label", "Filter changes");
+      filter.oninput = () => drawer();
+    }
+    const rows = Editor.changeRows(filter.value);
     const list = el("div", "items");
-    if (!rows.length) list.append(el("div", "item", "No changes since the last build."));
+    if (!rows.length) list.append(el("div", "item", filter.value ? "No changes match." : "No changes yet."));
     else list.append(...rows);
+    body.replaceChildren(filter, list);
+    if (had) { filter.focus(); filter.setSelectionRange(at, at); }
+    return;
+  }
+  if (Shell.drawerTab === "checks") {
+    const list = el("div", "items"), checks = Editor.checks();
+    if (!checks.length) list.append(el("div", "item", "No problems found."));
+    for (const c of checks) {
+      const row = el("div", "item"); row.append(el("div", null, c.text));
+      if (c.d) { const b = el("button", "btn", "Show"); b.type = "button"; b.onclick = () => Editor.select(c.d); row.append(b); }
+      list.append(row);
+    }
     body.replaceChildren(list);
     return;
   }
@@ -229,7 +251,7 @@ function drawer() {
   const sections = [];
   const sec = (title, ...nodes) => { const s = el("section"); s.append(el("h4", null, title), ...nodes); sections.push(s); };
   const ul = (items, more) => { const u = el("ul"); for (const t of items.slice(0, 12)) u.append(el("li", null, t)); if (items.length > 12) u.append(el("li", "muted", `and ${items.length - 12} more`)); return u; };
-  const projects = real().length, tabs = new Set(real().map(p => p.t)).size;
+  const projects = real().length, tabs = new Set(real().map(p => tabOf(p.d))).size;
   sec("Found", el("div", "big", `${projects} projects`), el("div", "muted", `on ${tabs} tabs, from ${m.mods} mods`));
   const changes = Editor.unbuilt().length;
   sec("Your changes", el("div", "big", changes ? String(changes) : "None yet"), el("div", "muted", changes ? "not built yet" : "Drag a card or pick a project to start."));
@@ -253,7 +275,7 @@ function drawer() {
     for (const [c, id, text] of orphans) {
       const row = el("div", "item"); row.append(el("div", null, text));
       const b = el("button", "btn", "Drop"); b.type = "button";
-      b.onclick = async () => { try { await host.call("set", { coll: c, id, value: null }); Editor.forget(c, id); render(); drawer(); } catch (e) { say(e.message, true); } };
+      b.onclick = () => { Editor.drop(c, id); drawer(); };
       row.append(b); box.append(row);
     }
     sec(`No longer applies (${orphans.length})`, el("div", "muted", "These name a project the mod list no longer has. Kept changes come back if it returns."), box);

@@ -15,7 +15,7 @@ public static class RefScan {
     : defType.Contains("PsychicRitualDef") && path == "researchPrerequisite";
 
   public sealed class Result {
-    // project -> [def type, defName, field path, package ID]
+    // project -> [def type, defName, field path, package ID, label]
     public Dictionary<string, List<string[]>> Other = new();
     // project -> assemblies binding it with [DefOf]
     public Dictionary<string, SortedSet<string>> Code = new();
@@ -38,7 +38,8 @@ public static class RefScan {
       project = project.Trim();
       if (!projects.Contains(project) || Covered(defType, path)) return;
       if (!res.Other.TryGetValue(project, out var l)) res.Other[project] = l = new();
-      var row = new[] { defType, def["defName"]?.InnerText.Trim() ?? "", path, packageOf(def) ?? "" };
+      var row = new[] { defType, def["defName"]?.InnerText.Trim() ?? "", path, packageOf(def) ?? "",
+        chain(def).Select(c => c["label"]?.InnerText.Trim()).FirstOrDefault(l => !string.IsNullOrEmpty(l)) ?? "" };
       if (!l.Any(x => x.SequenceEqual(row))) l.Add(row);
     }
     void Walk(XmlElement node, string type, string path, XmlElement def, string defType, int depth) {

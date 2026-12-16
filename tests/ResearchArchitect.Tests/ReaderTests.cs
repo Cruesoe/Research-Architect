@@ -48,6 +48,43 @@ public sealed class ReaderTests : IDisposable {
   }
 
   [Fact]
+  public void DetailsOnlyWithOption() {
+    Write(@"Game\Data\Core\Defs\Things.xml", """
+      <Defs>
+        <ThingDef><defName>HiTechResearchBench</defName><label>hi-tech research bench</label><thingClass>Building_ResearchBench</thingClass>
+          <comps><li Class="CompProperties_AffectedByFacilities"><linkableFacilities><li>MultiAnalyzer</li></linkableFacilities></li></comps></ThingDef>
+        <ThingDef><defName>MultiAnalyzer</defName><label>multi-analyzer</label></ThingDef>
+        <WorkTypeDef><defName>Growing</defName><labelShort>grow</labelShort></WorkTypeDef>
+      </Defs>
+      """);
+    Write(@"Game\Data\Core\Defs\Research.xml", """
+      <Defs>
+        <ResearchProjectDef><defName>Fabrication</defName><requiredResearchBuilding>HiTechResearchBench</requiredResearchBuilding>
+          <requiredResearchFacilities><li>MultiAnalyzer</li></requiredResearchFacilities><requireGravEngineInspected>true</requireGravEngineInspected>
+          <hideWhen><turretsDisabled>true</turretsDisabled></hideWhen><customUnlockTexts><li>Lets you do more.</li></customUnlockTexts></ResearchProjectDef>
+        <VFETribals.TribalResearchProjectDef><defName>Farming</defName><unlocksWorkTypes><li>Growing</li></unlocksWorkTypes>
+          <unlocksWorkTags>PlantWork, Mining</unlocksWorkTags></VFETribals.TribalResearchProjectDef>
+      </Defs>
+      """);
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    Assert.False(Read().Projects["Fabrication"].ContainsKey("rb"));
+    var r = Read(new() { ["details"] = "1" });
+    var f = r.Projects["Fabrication"];
+    Assert.Equal("HiTechResearchBench", f["rb"]);
+    Assert.Equal(new[] { "MultiAnalyzer" }, (List<string>)f["rf"]);
+    Assert.Equal(new[] { "grav", "hideWhen" }, (List<string>)f["sp"]);
+    Assert.Equal(new[] { "Lets you do more." }, (List<string>)((Dictionary<string, object>)f["ro"])["unlockTexts"]);
+    var wk = (Dictionary<string, object>)r.Projects["Farming"]["wk"];
+    Assert.Equal(new[] { "Growing" }, (List<string>)wk["types"]);
+    Assert.Equal(new[] { "PlantWork", "Mining" }, (List<string>)wk["tags"]);
+    var bench = (Dictionary<string, object>)((Dictionary<string, object>)r.Meta["benches"])["HiTechResearchBench"];
+    Assert.Equal("hi-tech research bench", bench["l"]);
+    Assert.Equal(new[] { "MultiAnalyzer" }, (List<string>)bench["f"]);
+    Assert.Equal("multi-analyzer", ((Dictionary<string, object>)r.Meta["facilities"])["MultiAnalyzer"]);
+    Assert.Equal("grow", ((Dictionary<string, object>)r.Meta["work"])["Growing"]);
+  }
+
+  [Fact]
   public void DtdIsIgnored() {
     Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
     Write(@"Game\Mods\Test\Defs\Dtd.xml", "<?xml version=\"1.0\"?><!DOCTYPE Defs [<!ENTITY x \"expanded\">]><Defs><ResearchProjectDef><defName>Plain</defName><label>plain</label></ResearchProjectDef></Defs>");
