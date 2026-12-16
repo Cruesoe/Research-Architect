@@ -12,7 +12,7 @@ It reads the mods you play with, shows their whole research tree, and lets you c
 
 ## Install
 
-1. Download `ResearchArchitect-win-Setup.exe` from the latest release.
+1. Download `ResearchArchitect-win-Setup.exe` from the [latest release](https://github.com/Cruesoe/Research-Architect/releases/latest).
 2. Run it. It installs for your Windows account only and needs no admin rights.
 3. The first time, Windows may show "Windows protected your PC", because the app isn't signed. Choose **More info**, then **Run anyway**.
 
