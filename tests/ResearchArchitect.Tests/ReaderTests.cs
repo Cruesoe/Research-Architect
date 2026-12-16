@@ -1,0 +1,56 @@
+using ResearchTree;
+
+public sealed class ReaderTests : IDisposable {
+  readonly string dir = Path.Combine(Path.GetTempPath(), "RA-Tests-" + Guid.NewGuid().ToString("N"));
+
+  public void Dispose() { try { Directory.Delete(dir, true); } catch (IOException) { } }
+
+  string Write(string rel, string text) {
+    var p = Path.Combine(dir, rel); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllText(p, text); return p;
+  }
+
+  static string About(string id) => $"<?xml version=\"1.0\" encoding=\"utf-8\"?><ModMetaData><packageId>{id}</packageId><name>{id}</name></ModMetaData>";
+
+  TreeResult Read(Dictionary<string, string> opts = null, HashSet<string> skip = null) {
+    Write(@"Game\Data\Core\About\About.xml", About("ludeon.rimworld"));
+    Write(@"Config\ModsConfig.xml", "<ModsConfigData><activeMods><li>ludeon.rimworld</li><li>test.mod</li></activeMods></ModsConfigData>");
+    return TreeBuilder.Build(new TreeOptions {
+      GameDir = Path.Combine(dir, "Game"), WorkshopDir = Path.Combine(dir, "Workshop"), ModsConfigPath = Path.Combine(dir, @"Config\ModsConfig.xml"),
+      Options = opts ?? new(), SafeXml = true, SkipFiles = skip });
+  }
+
+  [Fact]
+  public void ReadsProjectsAndAppliesPatches() {
+    Write(@"Game\Data\Core\Defs\Research.xml", "<Defs><ResearchProjectDef><defName>Smithing</defName><label>smithing</label><baseCost>500</baseCost><techLevel>Medieval</techLevel></ResearchProjectDef></Defs>");
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    Write(@"Game\Mods\Test\Patches\Cost.xml", "<Patch><Operation Class=\"PatchOperationReplace\"><xpath>Defs/ResearchProjectDef[defName=\"Smithing\"]/baseCost</xpath><value><baseCost>800</baseCost></value></Operation></Patch>");
+    var p = Read().Projects["Smithing"];
+    Assert.Equal("smithing", p["l"]);
+    Assert.Equal("800", p["c"]);
+  }
+
+  [Fact]
+  public void KnowledgeCostOnlyWithOption() {
+    Write(@"Game\Data\Core\Defs\Research.xml", "<Defs><ResearchProjectDef><defName>Study</defName><knowledgeCost>12</knowledgeCost></ResearchProjectDef></Defs>");
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    Assert.Equal("", Read().Projects["Study"]["c"]);
+    Assert.Equal("12", Read(new() { ["knowledge-cost"] = "1" }).Projects["Study"]["c"]);
+  }
+
+  [Fact]
+  public void SkippedFilesAreNotRead() {
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    var own = Write(@"Game\Mods\Test\Defs\Mine.xml", "<Defs><ResearchProjectDef><defName>Mine</defName><baseCost>10</baseCost></ResearchProjectDef></Defs>");
+    var built = Write(@"Game\Mods\Test\Defs\Built.xml", "<Defs><ResearchProjectDef><defName>Built</defName><baseCost>10</baseCost></ResearchProjectDef></Defs>");
+    var r = Read(skip: new(StringComparer.OrdinalIgnoreCase) { built });
+    Assert.True(r.Projects.ContainsKey("Mine"));
+    Assert.False(r.Projects.ContainsKey("Built"));
+  }
+
+  [Fact]
+  public void DtdIsIgnored() {
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    Write(@"Game\Mods\Test\Defs\Dtd.xml", "<?xml version=\"1.0\"?><!DOCTYPE Defs [<!ENTITY x \"expanded\">]><Defs><ResearchProjectDef><defName>Plain</defName><label>plain</label></ResearchProjectDef></Defs>");
+    Assert.Equal("plain", Read().Projects["Plain"]["l"]);
+  }
+}

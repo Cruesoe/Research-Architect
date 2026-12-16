@@ -10,6 +10,10 @@ public sealed class TreeOptions {
   public Dictionary<string, string> Options = new();
   public Action<string> Log;
   public Func<OrganizeContext, LayoutResult> Organize;
+  // XML read with DTDs ignored and no external resolution
+  public bool SafeXml;
+  // files left out of the load, as full paths: the editor's own output in the mod it builds into
+  public HashSet<string> SkipFiles;
 }
 
 public sealed class OrganizeContext {
@@ -51,6 +55,12 @@ public static class TreeBuilder {
     var outPath = o.OutPath ?? "tree.json";
     var gameVersion = new Version(1, 7);
     var sw = Stopwatch.StartNew();
+    void Load(XmlDocument d, string path) {
+      if (!o.SafeXml) { d.Load(path); return; }
+      d.XmlResolver = null;
+      using var r = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null });
+      d.Load(r);
+    }
 
     // ---- mods: installed, then active in load order ----
     var installed = new Dictionary<string, Mod>();
@@ -59,7 +69,7 @@ public static class TreeBuilder {
     // --local <dir;dir>: mod folders that replace any other copy of the same package ID (local builds)
     foreach (var d in opts.TryGetValue("local", out var localDirs) ? localDirs.Split(';', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>()) {
       var about = Path.Combine(d, "About", "About.xml"); if (!File.Exists(about)) throw new FileNotFoundException("--local folder has no About.xml", about);
-      var x = new XmlDocument(); x.Load(about);
+      var x = new XmlDocument(); Load(x, about);
       var id = x.DocumentElement["packageId"]?.InnerText.Trim().ToLowerInvariant();
       if (!string.IsNullOrEmpty(id)) installed[id] = new Mod(id, x.DocumentElement["name"]?.InnerText.Trim() ?? id, d);
     }
@@ -68,12 +78,12 @@ public static class TreeBuilder {
       foreach (var d in Directory.GetDirectories(root)) {
         var about = Path.Combine(d, "About", "About.xml"); if (!File.Exists(about)) continue;
         try {
-          var x = new XmlDocument(); x.Load(about);
+          var x = new XmlDocument(); Load(x, about);
           var id = x.DocumentElement["packageId"]?.InnerText.Trim().ToLowerInvariant(); if (string.IsNullOrEmpty(id)) continue;
           installed.TryAdd(id, new Mod(id, x.DocumentElement["name"]?.InnerText.Trim() ?? id, d));
         } catch { }
       }
-    var cfgDoc = new XmlDocument(); cfgDoc.Load(cfg);
+    var cfgDoc = new XmlDocument(); Load(cfgDoc, cfg);
     var active = new List<Mod>(); var missing = new List<string>();
     var order = cfgDoc.SelectNodes("/ModsConfigData/activeMods/li").Cast<XmlNode>().Select(li => li.InnerText.Trim().ToLowerInvariant()).ToList();
     if (opts.TryGetValue("mods", out var listFile)) {
@@ -100,7 +110,7 @@ public static class TreeBuilder {
       var res = new List<string>();
       var lf = Path.Combine(m.Dir, "LoadFolders.xml");
       if (File.Exists(lf)) {
-        var x = new XmlDocument(); x.Load(lf);
+        var x = new XmlDocument(); Load(x, lf);
         var versions = new Dictionary<string, XmlNode>();
         foreach (XmlNode c in x.DocumentElement.ChildNodes) { if (c is not XmlElement) continue; var k = c.Name.ToLowerInvariant(); if (k.StartsWith("v")) k = k[1..]; versions.TryAdd(k, c); }
         XmlNode pick = versions.GetValueOrDefault("1.7");
@@ -138,7 +148,7 @@ public static class TreeBuilder {
       foreach (var f in folders) {
         var dir = Path.Combine(f, sub); if (!Directory.Exists(dir)) continue;
         foreach (var file in new DirectoryInfo(dir).GetFiles("*.xml", SearchOption.AllDirectories)) {
-          if (file.Name.StartsWith(".")) continue;
+          if (file.Name.StartsWith(".") || o.SkipFiles?.Contains(file.FullName) == true) continue;
           var key = file.FullName[(f.Length + 1)..];
           if (d.TryAdd(key, (file.FullName, file.FullName[mod.Dir.Length..].TrimStart('\\')))) order.Add(key);
         }
@@ -154,7 +164,7 @@ public static class TreeBuilder {
     foreach (var m in active)
       foreach (var (full, rel) in Assets(m, modFolders[m], "Defs")) {
         var x = new XmlDocument();
-        try { x.Load(full); } catch { parseErrors++; continue; }
+        try { Load(x, full); } catch { parseErrors++; continue; }
         if (x.DocumentElement == null) continue;
         foreach (XmlNode c in x.DocumentElement.ChildNodes) { var n = doc.ImportNode(c, true); origin[n] = (m, rel); rootEl.AppendChild(n); }
       }
@@ -219,6 +229,23 @@ public static class TreeBuilder {
       var x = b.Attributes; var y = a.Attributes;
       if (x == null || y == null) return x == null && y == null;
       return x.Count == y.Count && x.OfType<XmlAttribute>().All(at => y.GetNamedItem(at.Name)?.Value == at.Value);
+    }
+    // projects an unhandled operation may change: research defs its xpaths reach, and the projects named in research fields it reaches
+    var mayDiffer = new Dictionary<string, SortedSet<string>>();
+    void MayDiffer(XmlElement op, string cls) {
+      void Flag(string d) { d = d.Trim(); if (d == "") return; if (!mayDiffer.TryGetValue(d, out var s)) mayDiffer[d] = s = new(); s.Add($"{curMod.Name} ({cls})"); }
+      foreach (var xe in op.SelectNodes("descendant-or-self::xpath").OfType<XmlElement>()) {
+        var xp = xe.InnerText.Trim(); if (xp == "") continue;
+        List<XmlNode> hit; try { hit = Select(xp); } catch { continue; }
+        foreach (var n in hit) {
+          var top = n; while (top.ParentNode != null && top.ParentNode != rootEl) top = top.ParentNode;
+          if (top.ParentNode != rootEl || top is not XmlElement def) continue;
+          if (def.Name.Contains("ResearchProjectDef")) Flag(def["defName"]?.InnerText ?? "");
+          else if (xp.Contains("research", StringComparison.OrdinalIgnoreCase))
+            foreach (var f in def.SelectNodes(".//*[contains(translate(local-name(), 'R', 'r'), 'research')]").OfType<XmlElement>())
+              if (f.ChildNodes.OfType<XmlElement>().Any()) foreach (var li in f.ChildNodes.OfType<XmlElement>()) Flag(li.InnerText); else Flag(f.InnerText);
+        }
+      }
     }
     bool Apply(XmlElement op) {
       if (op == null) return false;
@@ -346,7 +373,9 @@ public static class TreeBuilder {
           case "RR.PatchOperationResearchPrereg": case "RR.PatchOperationAddOrReplace": r = true; break;
           default:
             if (!unknown.TryGetValue(cls, out var mods)) unknown[cls] = mods = new();
-            mods.Add(curMod.Name); r = false; break;
+            mods.Add(curMod.Name); r = false;
+            if (opts.ContainsKey("scan")) MayDiffer(op, cls);
+            break;
         }
       } catch { patchErrors++; r = false; }
       var success = op["success"]?.InnerText.Trim();
@@ -356,7 +385,7 @@ public static class TreeBuilder {
       curMod = m;
       foreach (var (full, _) in Assets(m, modFolders[m], "Patches")) {
         var x = new XmlDocument();
-        try { x.Load(full); } catch { parseErrors++; continue; }
+        try { Load(x, full); } catch { parseErrors++; continue; }
         if (x.DocumentElement?.Name != "Patch") continue;
         foreach (var op in x.DocumentElement.ChildNodes.OfType<XmlElement>()) if (op.Name == "Operation") Apply(op);
       }
@@ -600,10 +629,14 @@ public static class TreeBuilder {
       int lv = 0, lvs = 0; // Research: Unified's level, set by the level pass below
       int.TryParse(Field(ch, "techprintCount"), out var techprints);
       var analyzed = ListField(ch, "requiredAnalyzed").Count;
+      // --knowledge-cost 1: the cost the game uses (ResearchProjectDef.Cost), knowledgeCost when baseCost isn't above 0
+      var cost = Field(ch, "baseCost");
+      if (opts.ContainsKey("knowledge-cost") && !(float.TryParse(cost, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var bc) && bc > 0f)
+          && Field(ch, "knowledgeCost") is var kc && kc != "") cost = kc;
       return new() {
         ["lv"] = lv, ["lvs"] = lvs, ["tp"] = techprints, ["an"] = analyzed,
         ["d"] = defName, ["l"] = Field(ch, "label"), ["x"] = vx, ["y"] = vy, ["t"] = Field(ch, "tab") is var t && t != "" ? t : "Main",
-        ["tl"] = Field(ch, "techLevel"), ["c"] = Field(ch, "baseCost"), ["rc"] = Field(ch, "baseCost"), ["ds"] = Field(ch, "description"),
+        ["tl"] = Field(ch, "techLevel"), ["c"] = cost, ["rc"] = cost, ["ds"] = Field(ch, "description"),
         ["p"] = ListField(ch, "prerequisites", all).Concat(ListField(ch, "hiddenPrerequisites", all)).Distinct().ToList(),
         ["s"] = src, ["k"] = kind, ["f"] = file ?? "", ["mr"] = e.GetAttribute("MayRequire"), ["by"] = by };
     }
@@ -627,6 +660,22 @@ public static class TreeBuilder {
       }
     }
     int loaded = projects.Count;
+    // --scan 1: other unlocks (ou) from fields typed as research projects; assemblies binding each project with [DefOf] (code) or holding its defName as a string (codeStr); projects an unhandled patch operation may change (md)
+    Dictionary<string, object> scanMeta = null;
+    if (opts.ContainsKey("scan")) {
+      var dlls = new List<string> { Path.Combine(rw, "Assembly-CSharp.dll") };
+      foreach (var m in active) foreach (var f in modFolders[m]) {
+        var ad = Path.Combine(f, "Assemblies");
+        if (Directory.Exists(ad)) dlls.AddRange(Directory.GetFiles(ad, "*.dll").OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+      }
+      var scan = RefScan.Run(dlls.Distinct(StringComparer.OrdinalIgnoreCase), rootEl, Chain, MayRequireOk, n => origin.GetValueOrDefault(n).mod?.Id, researchNames);
+      foreach (var (d, rows) in scan.Other) if (projects.TryGetValue(d, out var p)) p["ou"] = rows;
+      foreach (var (d, asms) in scan.Code) if (projects.TryGetValue(d, out var p)) p["code"] = asms.ToList();
+      foreach (var (d, asms) in scan.Strings) if (projects.TryGetValue(d, out var p)) p["codeStr"] = asms.ToList();
+      foreach (var (d, why) in mayDiffer) if (projects.TryGetValue(d, out var p)) p["md"] = why.ToList();
+      scanMeta = new() { ["types"] = scan.Types, ["assemblies"] = scan.Assemblies, ["unreadable"] = scan.Unreadable };
+      log($"Reference scan: {scan.Assemblies} assemblies, {scan.Types} types, {scan.Other.Values.Sum(l => l.Count)} other unlocks on {scan.Other.Count} projects, {scan.Code.Count} projects bound in code, {scan.Strings.Count} named in code strings, {mayDiffer.Keys.Count(projects.ContainsKey)} may differ ({sw.Elapsed.TotalSeconds:F0}s)");
+    }
 
     // ---- Research: Unified: ResearchLevelAssigner.AssignAll, run after defs resolve and before Research: Organized ----
     {
@@ -737,7 +786,7 @@ public static class TreeBuilder {
       var res = new List<(string, List<string>, bool)>();
       var lf = Path.Combine(m.Dir, "LoadFolders.xml");
       if (File.Exists(lf)) {
-        var x = new XmlDocument(); x.Load(lf);
+        var x = new XmlDocument(); Load(x, lf);
         var versions = new Dictionary<string, XmlNode>();
         foreach (XmlNode c in x.DocumentElement.ChildNodes) { if (c is not XmlElement) continue; var k = c.Name.ToLowerInvariant(); if (k.StartsWith("v")) k = k[1..]; versions.TryAdd(k, c); }
         XmlNode pick = versions.GetValueOrDefault("1.7");
@@ -802,7 +851,7 @@ public static class TreeBuilder {
         foreach (var sub in new[] { "Defs", "Patches" }) {
           var d = Path.Combine(dir, sub); if (!Directory.Exists(d)) continue;
           foreach (var file in new DirectoryInfo(d).GetFiles("*.xml", SearchOption.AllDirectories)) {
-            var x = new XmlDocument(); try { x.Load(file.FullName); } catch { continue; }
+            var x = new XmlDocument(); try { Load(x, file.FullName); } catch { continue; }
             var rel = file.FullName[m.Dir.Length..].TrimStart('\\');
             foreach (var c in x.DocumentElement?.ChildNodes.OfType<XmlElement>() ?? Enumerable.Empty<XmlElement>())
               if (sub == "Defs") Candidate(c, m, rel, needs, ok); else if (c.Name == "Operation") Walk(c, m, rel, needs, ok);
@@ -879,6 +928,7 @@ public static class TreeBuilder {
     if (orgTabs != null) meta["tabOrder"] = orgTabs;
     if (opts.ContainsKey("refs")) meta["tabMods"] = tabMods;
     if (cardMeta != null) meta["card"] = cardMeta;
+    if (scanMeta != null) meta["scan"] = scanMeta;
     var result = new TreeResult { Projects = projects, Tabs = tabs, Meta = meta, Doc = doc };
     log($"{loaded} research projects loaded, {notLoaded.Count} more ProgressionLESS projects not loaded; {projects.Count} total ({projects.Values.Count(p => (string)p["k"] == "fork")} ProgressionLESS) written to {outPath} ({sw.Elapsed.TotalSeconds:F0}s)");
     if (missing.Count > 0) log("active but not found: " + string.Join(", ", missing));
