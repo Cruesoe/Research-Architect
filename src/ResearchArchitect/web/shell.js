@@ -45,6 +45,42 @@ async function welcome(err) {
   if (env.start) openProject(() => host.call("open", { path: env.start }));
 }
 $("newbtn").onclick = () => setup();
+
+// ---- updates: checked once at start, downloaded in the background, applied on request ----
+let update = null;
+async function checkUpdate() {
+  try { update = await host.call("checkUpdate"); } catch (_) { update = null; }
+  if (!update) return;
+  $("updatetext").textContent = `Research Architect ${update.version} is ready.`;
+  $("updatebar").hidden = false;
+  document.body.classList.add("update");
+  if (S.ready) fitScroll();
+}
+function notesNodes(md) {
+  const out = [];
+  let list = null;
+  for (const line of md.split(/\r?\n/)) {
+    const t = line.trim();
+    if (t.startsWith("- ")) { if (!list) out.push(list = el("ul")); list.append(el("li", null, t.slice(2))); continue; }
+    list = null;
+    if (t.startsWith("### ")) out.push(el("h4", null, t.slice(4)));
+    else if (t && !t.startsWith("## ")) out.push(el("p", null, t));
+  }
+  return out;
+}
+$("updatenotes").onclick = () => {
+  const dlg = $("dlg"), body = el("div", "notes"), close = el("button", "btn", "Close");
+  close.type = "button"; close.onclick = () => dlg.close();
+  body.append(...notesNodes(update.notes || ""));
+  if (!body.childNodes.length) body.append(el("p", "muted", "No notes for this version."));
+  const actions = el("div", "actions"); actions.append(close);
+  dlg.replaceChildren(el("h2", null, `What's new in ${update.version}`), body, actions);
+  dlg.showModal();
+};
+$("updatebtn").onclick = async () => {
+  $("updatebtn").disabled = true;
+  try { await host.call("applyUpdate"); } catch (e) { $("updatebtn").disabled = false; say(e.message, true); }
+};
 $("openbtn").onclick = () => openProject(() => host.call("pickProject"));
 
 async function openProject(how) {
@@ -352,3 +388,4 @@ function report() {
 }
 
 welcome();
+checkUpdate();

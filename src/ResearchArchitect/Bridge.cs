@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml;
 using ResearchTree;
+using Velopack;
+using Velopack.Sources;
 
 namespace ResearchArchitect;
 
@@ -13,6 +15,9 @@ sealed class Bridge {
   bool reading;
   // the tree as last read, without the mod's own output
   string lastTree;
+  const string Repo = "https://github.com/Cruesoe/Research-Architect";
+  UpdateManager updates;
+  VelopackAsset updateReady;
   DateTime lastBackup;
 
   public Bridge(MainForm form, Settings settings, string startPath) {
@@ -51,6 +56,13 @@ sealed class Bridge {
           for (int i = undo.Count - 1; i >= 0; i--) project.Set(undo[i].Item1, undo[i].Item2, undo[i].Item3);
           throw;
         }
+        return null;
+      case "checkUpdate": return await CheckUpdate();
+      case "applyUpdate":
+        if (updateReady == null) throw new UserError("No update is ready.");
+        Log.Write($"Updating to {updateReady.Version}");
+        form.SaveWindow();
+        updates.ApplyUpdatesAndRestart(updateReady, project != null ? new[] { project.Path } : Array.Empty<string>());
         return null;
       case "openLog": System.Diagnostics.Process.Start("explorer.exe", AppPaths.Logs); return null;
       default: throw new UserError("Unknown request: " + op);
@@ -211,6 +223,29 @@ sealed class Bridge {
         ["mods"] = Named(ids.Except(missing).ToList(), p, installed) };
       return res;
     } finally { reading = false; }
+  }
+
+  // the newest release, downloaded and waiting to be applied, or null; an installed copy only
+  async Task<JsonNode> CheckUpdate() {
+    try {
+      // a folder of packed releases, used instead of GitHub when testing updates
+      var source = Environment.GetEnvironmentVariable("RA_UPDATE_SOURCE");
+      updates ??= string.IsNullOrEmpty(source) ? new UpdateManager(new GithubSource(Repo, null, false)) : new UpdateManager(source);
+      if (!updates.IsInstalled) return null;
+      var asset = updates.UpdatePendingRestart;
+      if (asset == null) {
+        var info = await updates.CheckForUpdatesAsync();
+        if (info == null) { Log.Write("No update found"); return null; }
+        await updates.DownloadUpdatesAsync(info);
+        asset = info.TargetFullRelease;
+      }
+      updateReady = asset;
+      Log.Write($"Update {asset.Version} ready");
+      return new JsonObject { ["version"] = asset.Version.ToString().Split('.')[0], ["notes"] = asset.NotesMarkdown ?? "" };
+    } catch (Exception e) {
+      Log.Write("Update check failed: " + e.Message);
+      return null;
+    }
   }
 
   static readonly (string Id, string Name)[] Dlc = { ("ludeon.rimworld.royalty", "Royalty"), ("ludeon.rimworld.ideology", "Ideology"), ("ludeon.rimworld.biotech", "Biotech"), ("ludeon.rimworld.anomaly", "Anomaly"), ("ludeon.rimworld.odyssey", "Odyssey") };

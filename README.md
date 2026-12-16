@@ -18,6 +18,8 @@ It reads the mods you play with, shows their whole research tree, and lets you c
 
 Research Architect then has a Start menu and desktop shortcut. Uninstall it from Windows Settings, Apps.
 
+When a new version is out, the app downloads it in the background and shows a bar at the top: **What's new** lists the changes, and **Update and restart** installs it and reopens your project.
+
 ## Start a project
 
 1. Choose **New project**.

@@ -22,12 +22,14 @@ sealed class MainForm : Form {
     if (settings.Maximized) WindowState = FormWindowState.Maximized;
     Controls.Add(web);
     Load += async (_, _) => await Start();
-    FormClosing += (_, _) => {
-      settings.Maximized = WindowState == FormWindowState.Maximized;
-      var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-      settings.Bounds = new[] { r.X, r.Y, r.Width, r.Height };
-      settings.Save();
-    };
+    FormClosing += (_, _) => SaveWindow();
+  }
+
+  public void SaveWindow() {
+    settings.Maximized = WindowState == FormWindowState.Maximized;
+    var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+    settings.Bounds = new[] { r.X, r.Y, r.Width, r.Height };
+    settings.Save();
   }
 
   public void SetTitle(string mod) => Text = mod == null ? "Research Architect" : $"{mod} - Research Architect";

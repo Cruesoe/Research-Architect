@@ -165,3 +165,9 @@ dialog .choices { display: flex; flex-direction: column; gap: 4px; margin-bottom
 .form2 > label { color: var(--muted); font-size: 13px; }
 .hint2 { color: var(--muted); font-size: 12.5px; }
 .tabrow { grid-template-columns: minmax(0, 1fr) auto auto; }
+
+/* a downloaded update waiting to be applied */
+.updatebar { position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 0 16px; box-sizing: border-box; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-weight: 600; }
+body.update .screen, body.update #editor { top: 40px; }
+dialog .notes h4 { margin: 12px 0 4px; }
+dialog .notes ul { margin: 0; padding-left: 20px; }
