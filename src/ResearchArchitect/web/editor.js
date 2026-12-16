@@ -297,11 +297,15 @@ function runChecks(all) {
   };
   for (const p of real()) if (!color[p.d]) dfs(p.d);
   for (const d of inLoop) add(d, `${label(d)} is in a prerequisite loop, so it can never be researched.`, true);
-  const after = real().filter(p => !inLoop.has(p.d) && [...ancestors(p.d)].some(q => inLoop.has(q))).map(p => p.d);
-  if (after.length) add(after[0], `${after.length} project${after.length > 1 ? "s need" : " needs"} a project in a loop, so can't be researched either: ${after.slice(0, 5).map(label).join(", ")}${after.length > 5 ? " and more" : ""}.`);
+  const blocked = new Set(inLoop);
   for (const p of real()) {
     const d = p.d;
-    for (const q of rawPre(d).concat(rawHid(d))) if (!S.allByD[q]) add(d, `${label(d)} needs ${q}, which isn't in the mod list, so it can never be researched.`, true);
+    for (const q of rawPre(d).concat(rawHid(d))) if (!S.allByD[q]) { blocked.add(d); add(d, `${label(d)} needs ${q}, which isn't in the mod list, so it can never be researched.`, true); }
+  }
+  const after = real().filter(p => !blocked.has(p.d) && [...ancestors(p.d)].some(q => blocked.has(q))).map(p => p.d);
+  if (after.length) add(after[0], `${after.length} project${after.length > 1 ? "s need" : " needs"} a project that can never be researched, so can't be researched either: ${after.slice(0, 5).map(label).join(", ")}${after.length > 5 ? " and more" : ""}.`);
+  for (const p of real()) {
+    const d = p.d;
     const e = ERAS.indexOf(tech(d));
     if (e >= 0) for (const q of pre(d).concat(hid(d))) if (ERAS.indexOf(tech(q)) > e) add(d, `${label(d)} (${tech(d)}) needs ${label(q)} (${tech(q)}), a later tech level.`);
   }

@@ -31,6 +31,8 @@ public sealed class BuildResult {
   // what a read with the built mod should show: each project's fields (null when removed), and items by their new project
   public SortedDictionary<string, Dictionary<string, object>> Expect = new(StringComparer.Ordinal);
   public List<(string Key, string Label, string From, string To)> Moves = new();
+  // VFE Tribals work unlocks as they should read: (project, types | tags | designators, values)
+  public List<(string Project, string Field, List<string> Values)> Work = new();
 }
 
 // Writes the patches and defs that turn the read tree into the edited one. Every change is gated on the mods it touches.
@@ -183,8 +185,11 @@ public static class Generator {
       var needs = new SortedSet<string>(StringComparer.Ordinal); Add(needs, o.pkg); needs.UnionWith(Needs(o.to));
       Emit($"2|{o.tag}|{o.dn}|{o.path}|{o.from}", Cond(sel, Replace(sel, new XText(o.to)), null), needs, o.tag, o.dn, o.pkg);
     }
+    static string WorkKey(string f) => f switch { "unlocksWorkTypes" => "types", "unlocksWorkTags" => "tags", _ => "designators" };
+    foreach (var (d, nw) in newWork) foreach (var (f, vals) in nw) res.Work.Add((d, WorkKey(f), vals));
     foreach (var (k, w) in work) {
       if (w.old.SequenceEqual(w.cur) || removed.Contains(w.project)) continue;
+      res.Work.Add((w.project, WorkKey(w.field), w.cur));
       var x = DefX(Tag(w.project), w.project);
       var xml = w.field == "unlocksWorkTags"
         ? (w.cur.Count == 0 ? RemoveOwn(x, w.field) : Set(x, w.field, new() { string.Join(", ", w.cur) }, true, null))
@@ -356,6 +361,8 @@ public static class Generator {
       if (!SameSet(Strings(p["hd"]), (List<string>)e["hd"])) w.Add("hidden prerequisites");
       if (w.Count > 0) bad.Add($"{Name(d)}: {string.Join(", ", w)} not as built.");
     }
+    foreach (var (d, f, vals) in res.Work)
+      if (got.TryGetValue(d, out var p) && !SameSet(Strings(p["wk"]?[f]), vals)) bad.Add($"{Name(d)}: work unlocks not as built.");
     foreach (var (key, label, from, to) in res.Moves) {
       if (to != Start) { if (!got.TryGetValue(to, out var p) || !Strings(p["ud"]).Contains(key)) bad.Add($"{Cap(label)} isn't unlocked by {Name(to)}."); }
       else if (got.TryGetValue(from, out var p) && Strings(p["ud"]).Contains(key)) bad.Add($"{Cap(label)} still needs {Name(from)}.");

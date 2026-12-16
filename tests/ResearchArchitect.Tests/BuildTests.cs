@@ -168,6 +168,30 @@ public sealed class BuildTests : IDisposable {
   }
 
   [Fact]
+  public void MovesWorkBetweenTribalsProjects() {
+    Fixture();
+    Write(@"Game\Mods\Other\Defs\Tribal.xml", """
+      <Defs>
+        <WorkTypeDef><defName>Growing</defName><labelShort>grow</labelShort></WorkTypeDef>
+        <VFETribals.TribalResearchProjectDef><defName>Other_Farming</defName><label>farming</label><baseCost>100</baseCost><techLevel>Neolithic</techLevel><researchViewX>4</researchViewX><researchViewY>0</researchViewY>
+          <unlocksWorkTypes><li>Growing</li></unlocksWorkTypes><unlocksWorkTags>Cooking, Hauling</unlocksWorkTags></VFETribals.TribalResearchProjectDef>
+        <VFETribals.TribalResearchProjectDef><defName>Other_Fire</defName><label>fire</label><baseCost>100</baseCost><techLevel>Neolithic</techLevel><researchViewX>4</researchViewX><researchViewY>1</researchViewY></VFETribals.TribalResearchProjectDef>
+      </Defs>
+      """);
+    var edits = Project.Empty();
+    edits["items"]["a"] = JsonNode.Parse("""{ "key": "wk:types|Growing", "from": "Other_Farming", "to": "Other_Fire", "label": "grow" }""");
+    edits["items"]["b"] = JsonNode.Parse("""{ "key": "wk:tags|Cooking", "from": "Other_Farming", "to": "Other_Fire", "label": "cooking" }""");
+    var p = new Project { PackageId = "test.built", Mod = "Built" };
+    var (r, _) = BuildOnce(p, edits, new());
+    Assert.Equal(2, r.Counts["work unlocks moved"]);
+    var after = JsonNode.Parse(Read(true, p).ToJson()).AsObject();
+    Assert.Empty(Generator.Check(r, after));
+    var fire = after["projects"].AsArray().First(x => (string)x["d"] == "Other_Fire");
+    Assert.Equal("Growing", (string)fire["wk"]["types"][0]);
+    Assert.Equal("Cooking", (string)fire["wk"]["tags"][0]);
+  }
+
+  [Fact]
   public void RefusesWhatCantBeBuilt() {
     Fixture();
     var p = new Project { PackageId = "test.built", Mod = "Built" };
