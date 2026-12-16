@@ -10,7 +10,7 @@ public sealed class GamePaths {
   // Steam's default library only; RimWorld must be installed there.
   public static GamePaths Find() {
     var steam = OperatingSystem.IsWindows() ? Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string : null;
-    steam = string.IsNullOrEmpty(steam) ? null : Path.GetFullPath(steam.Replace('/', '\\'));
+    steam = string.IsNullOrEmpty(steam) ? null : ActualCase(Path.GetFullPath(steam.Replace('/', '\\')));
     var game = steam == null ? null : Path.Combine(steam, @"steamapps\common\RimWorld");
     return new GamePaths {
       SteamDir = steam,
@@ -19,6 +19,15 @@ public sealed class GamePaths {
       ModsDir = game == null ? null : Path.Combine(game, "Mods"),
       ModsConfigPath = Path.Combine(ConfigDir, "ModsConfig.xml"),
     };
+  }
+
+  // Steam stores its path in lower case; this gives the folder names as they are on disk
+  static string ActualCase(string path) {
+    var dir = new DirectoryInfo(path);
+    if (!dir.Exists || dir.Parent == null) return dir.Exists ? path.ToUpperInvariant() : path;
+    var parent = ActualCase(dir.Parent.FullName);
+    var name = new DirectoryInfo(parent).EnumerateDirectories(dir.Name).FirstOrDefault()?.Name ?? dir.Name;
+    return Path.Combine(parent, name);
   }
 
   public string Problem() =>

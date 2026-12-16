@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Research Architect</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="screen" id="welcome" hidden>
+  <div class="sheet">
+    <h1>Research Architect</h1>
+    <div class="ver" id="version"></div>
+    <div class="actions">
+      <button type="button" class="btn primary big" id="newbtn">New project</button>
+      <button type="button" class="btn big" id="openbtn">Open project…</button>
+    </div>
+    <h3>Recent projects</h3>
+    <div id="recent"></div>
+    <div class="found" id="found"></div>
+    <div class="formerr" id="welcomeerr"></div>
+  </div>
+</div>
+
+<div class="screen" id="setup" hidden>
+  <div class="sheet">
+    <h2>New project</h2>
+    <p class="muted" style="margin:0">Choose the mods to read and the mod your changes are built into.</p>
+
+    <h3>Mod list</h3>
+    <label class="choice"><input type="radio" name="list" value="active" checked><span>My active mod list <span class="muted" id="activecount"></span></span></label>
+    <label class="choice"><input type="radio" name="list" value="saved"><span>A saved list <span class="muted" id="savedname"></span></span></label>
+    <div class="hint"><button type="button" class="btn" id="picklist">Choose a list…</button> A list saved from the game's mod manager or RimSort (.rml).</div>
+
+    <h3>Your mod</h3>
+    <label class="choice"><input type="radio" name="mod" value="new" checked><span>A new mod</span></label>
+    <div class="form" id="newmod">
+      <label for="modname">Name</label><input type="text" id="modname" placeholder="My Research Mod">
+      <label for="author">Author</label><input type="text" id="author" placeholder="Your name">
+      <label for="packageid">Package ID</label><input type="text" id="packageid" placeholder="yourname.myresearchmod">
+    </div>
+    <div class="hint" id="newfolder"></div>
+    <label class="choice"><input type="radio" name="mod" value="existing"><span>A mod I already have <span class="muted" id="existingname"></span></span></label>
+    <div class="hint"><button type="button" class="btn" id="pickmod">Choose its folder…</button></div>
+
+    <h3>Prefix for new projects</h3>
+    <div class="form" style="margin-left:0"><label for="prefix">Prefix</label><input type="text" id="prefix" placeholder="MRM"></div>
+    <div class="hint" style="margin-left:0" id="prefixhint">Every project you create is named with it, such as MRM_Smelting.</div>
+
+    <div class="formerr" id="setuperr"></div>
+    <div class="actions">
+      <button type="button" class="btn primary big" id="createbtn">Create</button>
+      <button type="button" class="btn big" id="cancelbtn">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="progress" hidden>
+  <div class="sheet">
+    <div class="reading">
+      <div class="spin" aria-hidden="true"></div>
+      <div><p><b id="readtitle">Reading your mods…</b> <span class="muted" id="readtime"></span></p><p class="line" id="readline"></p></div>
+    </div>
+    <p class="muted" style="margin:14px 0 0">Large mod lists take a minute or two.</p>
+  </div>
+</div>
+
+<div id="editor" hidden>
+  <div class="bar">
+    <div class="title"><b id="projname"></b><small id="projinfo"></small></div>
+    <button type="button" class="btn" id="refreshbtn" title="Read the mod list again">Refresh</button>
+    <select id="tabpick" aria-label="Research tab"></select>
+    <input id="search" type="search" placeholder="Find a project or item" aria-label="Find a project or item">
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zoomout" aria-label="Zoom out">−</button>
+      <button type="button" id="zoomin" aria-label="Zoom in">+</button>
+    </div>
+    <button type="button" class="btn" id="gonebtn" aria-pressed="false">Hide emptied projects</button>
+    <span class="gap"></span>
+    <button type="button" class="btn" id="drawerbtn" aria-pressed="false">Changes</button>
+    <button type="button" class="btn" id="sidebtn" aria-pressed="true" title="Ctrl+B">Hide details</button>
+    <button type="button" class="btn" id="closebtn" title="Close this project">Close</button>
+  </div>
+  <div class="status" id="status" aria-live="polite"></div>
+  <div class="layout" id="layout">
+    <div class="viewport" id="view"><div class="sizer" id="sizer"><div class="canvas" id="canvas"></div></div></div>
+    <div class="sizer-handle" id="handle" role="separator" aria-orientation="vertical" aria-label="Resize the details panel" tabindex="0"></div>
+    <div class="panel" id="panel"></div>
+  </div>
+  <div class="drawer" id="drawer" hidden>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="sumtab" aria-selected="true">Summary</button>
+      <button type="button" role="tab" id="chgtab" aria-selected="false">Changes</button>
+      <button type="button" class="btn close" id="drawerclose">Close</button>
+    </div>
+    <div class="body" id="drawerbody"></div>
+  </div>
+</div>
+
+<script src="host.js"></script>
+<script src="editor.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

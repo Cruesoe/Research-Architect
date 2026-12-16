@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ResearchArchitect/ResearchArchitect.csproj" />
     <Project Path="src/ResearchTree.Core/ResearchTree.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">

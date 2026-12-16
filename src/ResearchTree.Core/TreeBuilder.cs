@@ -14,6 +14,8 @@ public sealed class TreeOptions {
   public bool SafeXml;
   // files left out of the load, as full paths: the editor's own output in the mod it builds into
   public HashSet<string> SkipFiles;
+  // the active mods in load order, read instead of ModsConfigPath
+  public List<string> ModIds;
 }
 
 public sealed class OrganizeContext {
@@ -83,9 +85,13 @@ public static class TreeBuilder {
           installed.TryAdd(id, new Mod(id, x.DocumentElement["name"]?.InnerText.Trim() ?? id, d));
         } catch { }
       }
-    var cfgDoc = new XmlDocument(); Load(cfgDoc, cfg);
     var active = new List<Mod>(); var missing = new List<string>();
-    var order = cfgDoc.SelectNodes("/ModsConfigData/activeMods/li").Cast<XmlNode>().Select(li => li.InnerText.Trim().ToLowerInvariant()).ToList();
+    List<string> order;
+    if (o.ModIds != null) order = o.ModIds.Select(i => i.Trim().ToLowerInvariant()).Where(i => i != "").Distinct().ToList();
+    else {
+      var cfgDoc = new XmlDocument(); Load(cfgDoc, cfg);
+      order = cfgDoc.SelectNodes("/ModsConfigData/activeMods/li").Cast<XmlNode>().Select(li => li.InnerText.Trim().ToLowerInvariant()).ToList();
+    }
     if (opts.TryGetValue("mods", out var listFile)) {
       var want = File.ReadAllLines(listFile).Select(l => l.Trim().ToLowerInvariant()).Where(l => l != "" && !l.StartsWith("#")).ToList();
       var dlc = new[] { "ludeon.rimworld", "ludeon.rimworld.royalty", "ludeon.rimworld.ideology", "ludeon.rimworld.biotech", "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey" };
