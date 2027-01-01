@@ -240,6 +240,49 @@ public static class TreeBuilder {
       if (x == null || y == null) return x == null && y == null;
       return x.Count == y.Count && x.OfType<XmlAttribute>().All(at => y.GetNamedItem(at.Name)?.Value == at.Value);
     }
+    bool ceOn = AnyActive(new[] { "ceteam.combatextended" });
+    // Combat Extended's defaults (its Settings.cs) for the settings its patches test; null for any other
+    static bool? CeSetting(XmlElement op) => op["settingName"]?.InnerText.Trim() switch { "realWeaponNames" => true, "genericAmmo" or "vanillaCombatPower" => false, _ => null };
+    XmlElement Child(XmlNode n, string name) => n.ChildNodes.OfType<XmlElement>().FirstOrDefault(c => c.Name == name) ?? (XmlElement)n.AppendChild(doc.CreateElement(name));
+    void Fill(XmlElement to, XmlElement from, bool replace = false) {
+      foreach (XmlNode c in from.ChildNodes) {
+        if (c is XmlComment) continue;
+        if (replace) foreach (var old in to.ChildNodes.OfType<XmlElement>().Where(x => x.Name == c.Name).ToList()) to.RemoveChild(old);
+        to.AppendChild(doc.ImportNode(c, true));
+      }
+    }
+    // Combat Extended's PatchOperationMakeGunCECompatible on one def
+    void MakeGun(XmlElement op, XmlElement gun) {
+      XmlElement Given(string f) => op[f] is { HasChildNodes: true } e ? e : null;
+      void Li(string list, XmlElement from, string cls) { var li = doc.CreateElement("li"); li.SetAttribute("Class", "CombatExtended." + cls); Fill(li, from); Child(gun, list).AppendChild(li); }
+      var links = Given("attachmentLinks"); var parts = Given("defaultGraphicParts");
+      if ((links != null || parts != null || op["isWeaponPlatform"]?.InnerText.Trim().ToLowerInvariant() == "true") && !gun.Name.Contains("WeaponPlatformDef")) {
+        gun.SetAttribute("Class", "CombatExtended.WeaponPlatformDef");
+        var tc = Child(gun, "thingClass"); if (!tc.InnerText.StartsWith("CombatExtended")) tc.InnerText = "CombatExtended.WeaponPlatform";
+        Child(gun, "drawerType").InnerText = "RealtimeOnly";
+      }
+      if (op["texPath"] is XmlElement tex) { var g = Child(gun, "graphicData"); Child(g, "texPath").InnerText = tex.InnerText; Child(g, "graphicClass").InnerText = "Graphic_Single"; }
+      if (links != null) Fill(Child(gun, "attachmentLinks"), links);
+      if (parts != null) Fill(Child(gun, "defaultGraphicParts"), parts);
+      if (Given("statBases") is { } stats) {
+        var sb = Child(gun, "statBases");
+        foreach (var old in sb.ChildNodes.OfType<XmlElement>().Where(x => x.Name is "AccuracyTouch" or "AccuracyShort" or "AccuracyMedium" or "AccuracyLong").ToList()) sb.RemoveChild(old);
+        Fill(sb, stats, true);
+      }
+      if (Given("costList") is { } cost) { var cl = Child(gun, "costList"); if (cl.HasChildNodes) cl.RemoveAll(); Fill(cl, cost); }
+      if (Given("Properties") is { } verb) {
+        var verbs = Child(gun, "verbs");
+        foreach (var old in verbs.SelectNodes("li[verbClass='Verb_Shoot' or verbClass='Verb_ShootOneUse' or verbClass='Verb_LaunchProjectile']").Cast<XmlNode>().ToList()) verbs.RemoveChild(old);
+        Li("verbs", verb, "VerbPropertiesCE");
+      }
+      if (op["AmmoUser"] is XmlElement ammo) Li("comps", ammo, "CompProperties_AmmoUser");
+      if (op["FireModes"] is XmlElement modes) Li("comps", modes, "CompProperties_FireModes");
+      foreach (var f in new[] { "weaponClasses", "weaponTags" }) if (Given(f) is { } list) Fill(Child(gun, f), list);
+      if (op["researchPrerequisite"] is XmlElement research) {
+        var rm = Child(gun, "recipeMaker"); var c = doc.ImportNode(research, true);
+        if (rm["researchPrerequisite"] is XmlElement old) rm.ReplaceChild(c, old); else rm.AppendChild(c);
+      }
+    }
     // projects an unhandled operation may change: research defs its xpaths reach, and the projects named in research fields it reaches; text-only hits don't count
     var mayDiffer = new Dictionary<string, SortedSet<string>>();
     void MayDiffer(XmlElement op, string cls) {
@@ -382,6 +425,16 @@ public static class TreeBuilder {
             break; }
           case "RR.PatchOperationReplaceResearchCoords": case "RR.PatchOperationCompactResearchCoords":
           case "RR.PatchOperationResearchPrereg": case "RR.PatchOperationAddOrReplace": r = true; break;
+          case "CombatExtended.PatchOperationMakeGunCECompatible" when ceOn: {
+            var nodes = Select($"Defs/ThingDef[defName=\"{op["defName"]?.InnerText}\"]"); r = nodes.Count > 0;
+            foreach (var n in nodes.OfType<XmlElement>()) { MakeGun(op, n); Touch(n); }
+            break; }
+          case "CombatExtended.PatchOperationSettingsConditional" when ceOn && CeSetting(op) is bool on: {
+            var match = op["match"]; var nomatch = op["nomatch"];
+            if (opts.ContainsKey("scan")) MayDiffer(op, cls);
+            if (on) { if (match != null) { r = Apply(match); break; } }
+            else if (nomatch != null) { r = Apply(nomatch); break; }
+            r = match == null ? nomatch != null : true; break; }
           default:
             if (!unknown.TryGetValue(cls, out var mods)) unknown[cls] = mods = new();
             mods.Add(curMod.Name); r = false;

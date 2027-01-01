@@ -11,9 +11,9 @@ public sealed class ReaderTests : IDisposable {
 
   static string About(string id) => $"<?xml version=\"1.0\" encoding=\"utf-8\"?><ModMetaData><packageId>{id}</packageId><name>{id}</name></ModMetaData>";
 
-  TreeResult Read(Dictionary<string, string> opts = null, HashSet<string> skip = null) {
+  TreeResult Read(Dictionary<string, string> opts = null, HashSet<string> skip = null, string mod = "test.mod") {
     Write(@"Game\Data\Core\About\About.xml", About("ludeon.rimworld"));
-    Write(@"Config\ModsConfig.xml", "<ModsConfigData><activeMods><li>ludeon.rimworld</li><li>test.mod</li></activeMods></ModsConfigData>");
+    Write(@"Config\ModsConfig.xml", $"<ModsConfigData><activeMods><li>ludeon.rimworld</li><li>{mod}</li></activeMods></ModsConfigData>");
     return TreeBuilder.Build(new TreeOptions {
       GameDir = Path.Combine(dir, "Game"), WorkshopDir = Path.Combine(dir, "Workshop"), ModsConfigPath = Path.Combine(dir, @"Config\ModsConfig.xml"),
       Options = opts ?? new(), SafeXml = true, SkipFiles = skip });
@@ -35,6 +35,61 @@ public sealed class ReaderTests : IDisposable {
     Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
     Assert.Equal("", Read().Projects["Study"]["c"]);
     Assert.Equal("12", Read(new() { ["knowledge-cost"] = "1" }).Projects["Study"]["c"]);
+  }
+
+  const string Guns = """
+    <Defs>
+      <ResearchProjectDef><defName>Old</defName></ResearchProjectDef><ResearchProjectDef><defName>New</defName></ResearchProjectDef><ResearchProjectDef><defName>On</defName></ResearchProjectDef><ResearchProjectDef><defName>Off</defName></ResearchProjectDef>
+      <ThingDef><defName>Rifle</defName><label>rifle</label><costList><Steel>60</Steel></costList>
+        <statBases><AccuracyLong>0.9</AccuracyLong><Mass>3</Mass><MarketValue>200</MarketValue></statBases>
+        <verbs><li><verbClass>Verb_Shoot</verbClass><range>20</range></li></verbs>
+        <recipeMaker><researchPrerequisite>Old</researchPrerequisite></recipeMaker></ThingDef>
+      <ThingDef><defName>Bow</defName><label>bow</label></ThingDef>
+    </Defs>
+    """;
+
+  const string GunPatches = """
+    <Patch>
+      <Operation Class="CombatExtended.PatchOperationMakeGunCECompatible"><defName>Rifle</defName>
+        <statBases><!-- heavier --><Mass>4</Mass></statBases><costList><WoodLog>5</WoodLog></costList>
+        <Properties><verbClass>CombatExtended.Verb_ShootCE</verbClass><range>55</range></Properties>
+        <AmmoUser><magazineSize>5</magazineSize></AmmoUser><researchPrerequisite>New</researchPrerequisite></Operation>
+      <Operation Class="CombatExtended.PatchOperationMakeGunCECompatible"><defName>Bow</defName><researchPrerequisite>New</researchPrerequisite></Operation>
+      <Operation Class="CombatExtended.PatchOperationSettingsConditional"><settingName>realWeaponNames</settingName>
+        <match Class="PatchOperationAdd"><xpath>Defs/ResearchProjectDef[defName="On"]</xpath><value><label>match</label></value></match>
+        <nomatch Class="PatchOperationAdd"><xpath>Defs/ResearchProjectDef[defName="On"]</xpath><value><label>nomatch</label></value></nomatch></Operation>
+      <Operation Class="CombatExtended.PatchOperationSettingsConditional"><settingName>genericAmmo</settingName>
+        <match Class="PatchOperationAdd"><xpath>Defs/ResearchProjectDef[defName="Off"]</xpath><value><label>match</label></value></match>
+        <nomatch Class="PatchOperationAdd"><xpath>Defs/ResearchProjectDef[defName="Off"]</xpath><value><label>nomatch</label></value></nomatch></Operation>
+    </Patch>
+    """;
+
+  [Fact]
+  public void AppliesCombatExtendedPatches() {
+    Write(@"Game\Data\Core\Defs\Guns.xml", Guns);
+    Write(@"Game\Mods\Test\About\About.xml", About("ceteam.combatextended"));
+    Write(@"Game\Mods\Test\Patches\Guns.xml", GunPatches);
+    var r = Read(mod: "ceteam.combatextended");
+    Assert.Equal("match", r.Projects["On"]["l"]);
+    Assert.Equal("nomatch", r.Projects["Off"]["l"]);
+    string At(string xpath) => r.Doc.SelectSingleNode("Defs/ThingDef[defName='Rifle']/" + xpath)?.InnerText;
+    Assert.Equal("New", At("recipeMaker/researchPrerequisite"));
+    Assert.Equal("New", r.Doc.SelectSingleNode("Defs/ThingDef[defName='Bow']/recipeMaker/researchPrerequisite")?.InnerText);
+    Assert.Equal("5", At("costList")); Assert.Null(At("costList/Steel"));
+    Assert.Equal("4", At("statBases/Mass")); Assert.Equal("200", At("statBases/MarketValue")); Assert.Null(At("statBases/AccuracyLong"));
+    Assert.Equal("55", At("verbs/li[@Class='CombatExtended.VerbPropertiesCE']/range")); Assert.Null(At("verbs/li[verbClass='Verb_Shoot']"));
+    Assert.Equal("5", At("comps/li[@Class='CombatExtended.CompProperties_AmmoUser']/magazineSize"));
+  }
+
+  [Fact]
+  public void CombatExtendedPatchesNeedCombatExtended() {
+    Write(@"Game\Data\Core\Defs\Guns.xml", Guns);
+    Write(@"Game\Mods\Test\About\About.xml", About("test.mod"));
+    Write(@"Game\Mods\Test\Patches\Guns.xml", GunPatches);
+    var r = Read();
+    Assert.Equal("Old", r.Doc.SelectSingleNode("Defs/ThingDef[defName='Rifle']/recipeMaker/researchPrerequisite")?.InnerText);
+    Assert.NotEqual("match", r.Projects["On"]["l"]);
+    Assert.NotEqual("nomatch", r.Projects["Off"]["l"]);
   }
 
   [Fact]
